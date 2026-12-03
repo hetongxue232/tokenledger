@@ -29,7 +29,8 @@ export function budgetRoutes(db: Db) {
     const end = new Date(now.getFullYear(), now.getMonth() + 1, 1)
     const daysLeft = Math.max(0, Math.ceil((end.getTime() - now.getTime()) / 864e5))
 
-    // 预算表未接，limit 恒为 0 → 状态 ok，不产生假告警
+    // 预算表还没接，上限一直是 0。上限为 0 时不判「超支」，
+    // 否则每次打开都会弹一个假警报。
     const total: BudgetScope = {
       scope: "global",
       scopeValue: "全部",

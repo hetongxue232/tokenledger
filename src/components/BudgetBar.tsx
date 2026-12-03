@@ -1,6 +1,9 @@
-// Modified from tremor CategoryBar (Apache-2.0).
-// Original: https://github.com/tremorlabs/tremor/blob/main/src/components/CategoryBar/CategoryBar.tsx
-// Changes: CSS 变量配色、固定两段、marker 当阈值线、去掉 tooltip 依赖。
+// 这个进度条改自 tremor 的 CategoryBar（Apache-2.0 许可）。
+// 原版: https://github.com/tremorlabs/tremor/blob/main/src/components/CategoryBar/CategoryBar.tsx
+// 改动: 换成项目自己的配色变量、固定成两段、把 marker 当阈值线用、去掉了 tooltip 依赖。
+//
+// 目前只支持「横着放、切成两段、画一条阈值线」这一种用法。
+// 以后需要竖排或者更多分段，再回去对照原版改。
 import { cn } from "@/lib/utils"
 
 interface BudgetBarProps {

@@ -2,8 +2,11 @@ import { createZstdDecompress } from "node:zlib"
 import { readFile } from "node:fs/promises"
 
 /**
- * DSH 每批写入追加一个独立 zstd frame，尾部可能是撕裂帧。
- * 流式解压 + 容忍 UnexpectedEof：已完成的明文保住，最后一截半行丢掉。
+ * 读取一个可能是 zstd 压缩的日志文件。
+ *
+ * DeepSeek Harness 每写一批就往文件尾部追加一段压缩数据，所以文件可能
+ * 在写入过程中被我们读到，最后一段是「断的」。这种情况不算错误：
+ * 把已经解压出来的内容保留，最后一行不完整就丢掉，下次再读。
  */
 export async function readMaybeZstd(path: string): Promise<string> {
   const buf = await readFile(path)

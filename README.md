@@ -1,164 +1,229 @@
 # TokenLedger
 
-本地 LLM token 用量台账。三个采集源、两页界面、SQLite 落地、数据不出本机。
+一个帮你看清「AI 到底花了多少钱」的小工具。
 
-当前状态：**前端壳已跑通，后端未实现**。页面对接 `/api/recon` 与 `/api/budget` 两个端点，没有后端时显示「接口不可用」——这是预期行为。
-
-## 快速开始
-
-```bash
-npm install
-npm run dev:all      # 前端 5173 + 后端 8787
-```
-
-只起一边：
-
-```bash
-npm run dev          # 仅前端 http://localhost:5173
-npm run dev:api      # 仅后端 http://127.0.0.1:8787
-```
-
-后端目前是**空实现**：返回真实结构，数据为空。`/api/recon` 返回 `rows: []` 且 `billedSource: "missing"`；`/api/budget` 返回未配置状态。采集器未实现。
-
-生产构建：
-
-```bash
-npm run build        # tsc -b && vite build
-npm run preview
-```
-
-后端默认地址 `http://127.0.0.1:8787`，可用环境变量覆盖：
-
-```bash
-VITE_API_BASE=http://127.0.0.1:9000 npm run dev
-```
-
-## 范围
-
-**采集源只有三个**，都是本地日志，只读：
-
-| 源 | 路径 | 格式 |
-| --- | --- | --- |
-| Claude Code | `~/.claude/projects/<project>/<uuid>.jsonl` | JSONL |
-| Codex CLI | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` | JSONL |
-| DeepSeek Harness | `~/.dsh/sessions/<project>/<session>/session.vN.jsonl.zstd` | zstd 压缩 JSONL |
-
-**只有两页**：
-
-- **对账** — 日 × 模型差异表。本地估算 vs 厂商账单，差额着色，点「详情」看差异来源。
-- **预算** — 进度条 + 阈值告警。进度条分两段：按量支出 / 订阅摊销。
-
-其余（图表、导出、多租户、权限、计费）都不做。
-
-## 页面结构
-
-### 对账 `/`
-
-```
-src/pages/Recon.tsx
-├─ 工具栏        日期区间（7/30/90 天）· 厂商 · 重新拉取
-├─ 三格汇总      本地估算 / 厂商账单 / 差额
-├─ 无账单源警告   billedSource === "missing" 时显示红条
-├─ DiffTable      src/components/DiffTable.tsx
-│   ├─ 8 列       日期 · 模型(含厂商) · 本地 · 账单 · 差额 · 差额% · 状态 · 详情
-│   ├─ 排序       点表头
-│   └─ 行展开     请求数 · 对账口径 · 差异来源列表
-└─ 未定价提示    unpricedCount > 0 时显示
-```
-
-### 预算 `/`
-
-```
-src/pages/Budget.tsx
-├─ 总览卡        已用 / 上限 · 剩余天数 · 按当前速度预计期末
-│   └─ BudgetBar src/components/BudgetBar.tsx（移植 tremor CategoryBar）
-│       ├─ 两段   按量（白）· 订阅摊销（琥珀）
-│       ├─ 阈值线 90% 位置画竖线
-│       └─ 图例   两色块 + 金额
-├─ scope 列表    project / vendor / api_key，各自一条进度条
-├─ 提醒历史      触发时间 · 级别 · scope · 已送达
-└─ 未定价提示
-```
-
-## 数据契约
-
-全在 `src/types.ts`。两条硬约束：
-
-1. **金额全程整数分**，字段名带 `Cents`。传输层不出现浮点美元，格式化只在 `src/lib/format.ts`。
-2. **前端只走 HTTP**，唯一入口 `src/api/client.ts`。不直接读 SQLite、不判断运行在桌面还是浏览器。
-
-### `GET /api/recon?from&to&vendor`
-
-```ts
-{
-  from, to,
-  rows: [{
-    date, model, vendor,
-    localCents, billedCents, diffCents, diffPct,
-    status: "ok" | "warn" | "fail" | "unbilled",
-    basis: "priced" | "unpriced" | "bill_only",
-    requestCount,
-    reasons: string[]
-  }],
-  totals: { localCents, billedCents, diffCents, diffPct },
-  unpricedCount, unpricedTokens,
-  billedSource: "configured" | "missing"
-}
-```
-
-状态阈值：`ok` ≤2%、`warn` 2–10%、`fail` >10%。`unbilled` 是「本地有、账单无」，属订阅内调用，**不算错**。
-
-### `GET /api/budget`
-
-```ts
-{
-  periodStart, periodEnd,
-  total: BudgetScope,
-  scopes: BudgetScope[],
-  alerts: [{ firedAt, scope, scopeValue, level, usedCents, limitCents, delivered }],
-  unpricedCount
-}
-
-// BudgetScope
-{ scope: "global"|"project"|"api_key"|"vendor", scopeValue, period,
-  limitCents, warnPct,
-  meteredCents, subscriptionCents, usedCents,   // 前两项互斥，不相加
-  pct, status: "ok"|"warn"|"exceeded",
-  daysLeft, projectedCents }
-```
-
-## 目录
-
-```
-src/
-├─ App.tsx                两 tab 外壳
-├─ types.ts               前后端共用契约
-├─ api/client.ts          唯一数据入口
-├─ lib/format.ts          整数分格式化
-├─ lib/utils.ts           cn()
-├─ components/
-│  ├─ DiffTable.tsx       TanStack Table + 行展开
-│  ├─ BudgetBar.tsx       移植自 tremor CategoryBar
-│  └─ ui/                 table · badge · alert · select
-└─ pages/
-   ├─ Recon.tsx
-   └─ Budget.tsx
-```
-
-## 技术栈
-
-React 19 · Vite 6 · Tailwind 4 · TanStack Table 8 · TypeScript 5.7
-
-## 许可
-
-MIT
-
-## 致谢
-
-- `src/components/BudgetBar.tsx` 移植自 [tremor](https://github.com/tremorlabs/tremor) 的 CategoryBar（Apache-2.0），已修改配色与交互，文件头保留归属说明。
-- 表格结构参考 [diceui](https://github.com/sadmann7/diceui) 的 data-table（MIT）。
-- UI 基础组件为 shadcn/ui 风格（MIT）。
+它不联网、不上传、不登录。只读你自己电脑上已有的使用日志，算清楚每天每个模型用了多少 token，
+再把结果和一个简单的预算上限放在一起给你看。
 
 ---
 
-本仓库不含任何真实用量数据、API Key 或本机路径。
+## 这个项目想解决什么问题
+
+现在很多人在电脑上用 AI 编程工具（Claude Code、Codex、DeepSeek Harness 之类）。
+它们每天都在悄悄消耗 token，但：
+
+- 官方后台只给你一个总数，看不出是哪个项目、哪个模型在烧钱
+- 免费额度和付费额度混在一起，月底才发现超支
+- 想对账（我这边算出来的 vs 厂商账单）没有工具
+
+TokenLedger 就是干这三件事的。**数据全部留在你本机**，没有云端，没有账号。
+
+---
+
+## 现在能做什么，还不能做什么
+
+**已经能用**：读取 DeepSeek Harness 的本地日志，统计出每天每个模型用了多少 token。
+
+**还没做**：
+
+- 把 token 换算成金额（价格表还没接，所以金额一栏现在是空的「—」，不是 0 元）
+- 跟厂商账单对账（账单源还没接）
+- 读 Claude Code 和 Codex 的日志（代码留了位置，功能还没写）
+
+界面上那个橙色提示条写的「未配置厂商账单源」就是在说这件事。
+**看到金额是「—」不是 bug，是还没做完。**
+
+---
+
+## 怎么跑起来
+
+需要 Node.js 20 或更新的版本（推荐 22 以上）。
+
+```bash
+git clone https://github.com/hetongxue232/tokenledger.git
+cd tokenledger
+npm install
+npm run dev:all
+```
+
+然后打开浏览器访问 **http://localhost:5173** 就能看到了。
+
+第一次启动会自动扫描一遍本地日志，终端里会打印类似这样一行：
+
+```
+ingest: files=69 parsed=12735 inserted=12735 skipped=0
+```
+
+意思是：扫了 69 个文件，解析出 12735 条用量记录，新入库 12735 条，跳过 0 条。
+
+### 只启动一半
+
+有时候只想看前端样式，或者只想调后端接口：
+
+```bash
+npm run dev        # 只开前端，localhost:5173
+npm run dev:api    # 只开后端，127.0.0.1:8787
+```
+
+只开前端的时候页面会显示「接口不可用」，这是正常的。
+
+### 打包给正式用
+
+```bash
+npm run build      # 编译到 dist/
+npm run preview    # 本地预览编译结果
+```
+
+---
+
+## 两个页面怎么看
+
+### 对账页
+
+一张表，每行是「某一天 + 某个模型」。
+
+| 列 | 意思 |
+| --- | --- |
+| 日期 | 哪一天 |
+| 模型 | 用的哪个模型，下面小字是服务商 |
+| 用量 | 一共多少 token，下面小字拆成输入和输出 |
+| 本地估算 | 按价格表算出来该花多少钱 |
+| 厂商账单 | 厂商实际收了多少 |
+| 差额 / 差额% | 两者差多少 |
+| 状态 | 一致 / 偏差 / 差异大 / 仅本地 |
+
+点每行右边的「详情」，会展开显示：请求次数、输入输出缓存各多少 token、以及差异可能是什么原因造成的。
+
+**状态颜色的含义**：
+
+- 灰色「仅本地」= 我这边有记录，但账单里没有。多半是走订阅额度而不是按量付费，不算错
+- 绿色「一致」= 差额在 2% 以内
+- 黄色「偏差」= 差额在 2% 到 10% 之间
+- 红色「差异大」= 差额超过 10%，需要查一下
+
+### 预算页
+
+一个进度条，告诉你这个月已经花了多少、离上限还有多远。
+
+进度条分两截颜色：
+
+- 白色那段是「按量付费」花掉的
+- 橙色那段是「包月订阅」摊销过来的
+
+为什么订阅要单独算？因为包月费是固定支出，不管你用不用都要付。
+把它和按量花钱混在一起，你就看不出「这个月到底是不是用超了」。
+
+进度条上那条竖线是预警线（默认 90%）。越过去会变色提醒。
+
+下面还会按项目、按服务商分别列出各自的进度。**不同维度的百分比不能相加**，
+同一个请求可能同时算进「项目 A」和「某个服务商」，加总会重复。
+
+---
+
+## 数据从哪来
+
+只读三种日志文件，**不写、不删、不上传**：
+
+| 工具 | 文件位置 |
+| --- | --- |
+| DeepSeek Harness | `~/.dsh/sessions/...` （**目前只支持这个**） |
+| Claude Code | `~/.claude/projects/...` （待开发） |
+| Codex CLI | `~/.codex/sessions/...` （待开发） |
+
+如果你的日志不在默认位置，可以用环境变量指过去：
+
+```bash
+DSH_HOME="/your/path/.dsh" npm run dev:api
+```
+
+想扫多个位置就用逗号隔开：
+
+```bash
+DSH_HOME="$HOME/.dsh,/backup/.dsh" npm run dev:api
+```
+
+### 什么时候会重新扫
+
+- 每次启动后端时，自动扫一遍
+- 你想手动刷新，就用下面这个命令
+
+```bash
+# 只扫有变化的文件（平时用这个）
+curl -X POST http://127.0.0.1:8787/api/ingest
+
+# 强制全部重扫（怀疑数据不对时用）
+curl -X POST "http://127.0.0.1:8787/api/ingest?force=1"
+```
+
+重复扫是安全的。同一条记录不会因为扫两遍就变成两条，程序会按「会话 ID + 序号」自动去重。
+
+---
+
+## 数据存在哪
+
+一个 SQLite 数据库文件，默认在项目目录下的 `data/tokenledger.db`。
+
+想换个地方：
+
+```bash
+TL_DB="/your/path/my.db" npm run dev:api
+```
+
+**这个文件不会进 Git**，`.gitignore` 里已经排除了。你自己的用量数据永远只在你电脑上。
+
+---
+
+## 常见问题
+
+**页面一片空白 / 显示「接口不可用」？**
+后端没起来。确认 `npm run dev:api` 在跑，或者直接用 `npm run dev:all`。
+
+**金额那一栏全是「—」？**
+正常。价格表还没接，只有 token 数是真的。
+
+**模型名不认识，显示一堆没见过的名字？**
+免费模型、内部模型名通常不在公开价格表里。等接了价格表后，这些会归到「未定价」，
+不会被算成 0 元——算成 0 元会让总账悄悄少算，比报错更危险。
+
+**扫描很慢？**
+第一次全量会比较久（本机 69 个文件约 3 秒）。之后只看有变化的文件，基本是秒开。
+
+---
+
+## 给想改代码的人
+
+```
+src/
+├─ server/            后端
+│  ├─ index.ts        启动入口，路由挂载
+│  ├─ config.ts       读环境变量，算路径
+│  ├─ db/schema.ts    建表语句
+│  ├─ ingest/         读日志、解析、入库
+│  └─ api/            两个接口：对账、预算
+└─ web/               前端（Vite + React）
+   ├─ pages/          两个页面
+   ├─ components/     表格、进度条、基础控件
+   └─ types.ts        前后端共用的数据结构
+```
+
+两条开发约定：
+
+1. **钱一律用「分」存**，字段名带 `Cents`。不要传浮点美元，避免精度问题。
+2. **前端只通过 HTTP 拿数据**，不直接读数据库。这样以后想换存储或加桌面壳都不用改页面。
+
+技术栈：React 19、Vite 6、Tailwind 4、TanStack Table 8、TypeScript、Hono、node:sqlite。
+数据库和压缩都是 Node 自带的，没有额外的原生依赖要装。
+
+---
+
+## 许可
+
+MIT。
+
+进度条组件移植自 [tremor](https://github.com/tremorlabs/tremor)（Apache-2.0），
+表格结构参考 [diceui](https://github.com/sadmann7/diceui)（MIT），
+基础控件是 shadcn/ui 风格（MIT）。文件头都保留了原始出处。
+
+---
+
+本仓库不包含任何真实的用量数据、API Key 或本机路径。

@@ -3,8 +3,10 @@ import { join } from "node:path"
 import { existsSync } from "node:fs"
 
 /**
- * 只解析路径，不写死任何人的家目录。
- * DSH_HOME 可覆盖，支持逗号分隔多根（与 ccusage 的约定一致）。
+ * 找出要扫描的日志目录。
+ *
+ * 默认用当前用户家目录下的 .dsh；也可以用 DSH_HOME 环境变量指定，
+ * 多个目录用逗号分隔。代码里不写死任何人的路径。
  */
 export function resolveDshRoots(): string[] {
   const raw = process.env.DSH_HOME

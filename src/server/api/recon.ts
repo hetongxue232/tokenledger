@@ -2,6 +2,7 @@ import { Hono } from "hono"
 import type { ReconResponse, ReconRow, ReconStatus } from "@/types"
 import type { Db } from "../db/schema"
 
+/** 按差额百分比给一行定状态：2% 以内算对上了，2–10% 提醒，超过 10% 报错。 */
 function statusOf(diffPct: number | null): ReconStatus {
   if (diffPct === null) return "unbilled"
   const a = Math.abs(diffPct)
@@ -49,8 +50,8 @@ export function reconRoutes(db: Db) {
 
     const filtered = vendor === "all" ? agg : agg.filter((a) => (a.provider ?? "").includes(vendor))
 
-    // 价格表与账单源都还没接：金额一律 null，状态 unbilled。
-    // 不写 0 —— 写 0 会让报表悄悄少算。
+    // 价格表和账单都还没接，所以金额一律留空（null），状态标成「仅本地」。
+    // 这里绝对不能填 0：看着像「不花钱」，其实会让总账悄悄少算。
     const rows: ReconRow[] = filtered.map((a) => ({
       date: a.day,
       model: a.model,

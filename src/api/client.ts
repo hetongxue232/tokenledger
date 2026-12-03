@@ -1,6 +1,7 @@
 import type { ReconResponse, BudgetResponse } from "@/types"
 
-// 前端唯一数据入口。只走 HTTP，绝不直接读 SQLite。
+// 页面拿数据的唯一入口。全部走 HTTP，不直接读数据库——
+// 这样以后换成别的存储、或者套个桌面外壳，页面都不用改。
 const BASE = import.meta.env.VITE_API_BASE ?? "http://127.0.0.1:8787"
 
 async function get<T>(path: string): Promise<T> {

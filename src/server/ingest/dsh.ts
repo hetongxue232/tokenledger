@@ -24,7 +24,7 @@ interface Header {
   cwd: string | null
 }
 
-/** session.v4.jsonl.zstd → 4；session.jsonl → 0；其它 → null */
+/** 从文件名判断这是第几代日志。session.v4.jsonl 是第 4 代，session.jsonl 算第 0 代。 */
 function generationOf(name: string): number | null {
   const base = name.endsWith(".zstd") ? name.slice(0, -5) : name
   if (!base.startsWith("session") || !base.endsWith(".jsonl")) return null
@@ -35,6 +35,7 @@ function generationOf(name: string): number | null {
   return /^[0-9]+$/.test(digits) ? Number(digits) : null
 }
 
+/** 一个会话目录里可能躺着好几代日志，只认最新的那一份，否则同一批数据会被算两遍。 */
 async function newestSessionFile(dir: string): Promise<string | null> {
   let names: string[]
   try {

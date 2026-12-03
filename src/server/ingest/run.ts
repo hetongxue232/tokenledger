@@ -10,7 +10,8 @@ export interface IngestResult {
   errors: string[]
 }
 
-/** 本地日（不用 toISOString，那按 UTC 切日） */
+/** 把时间戳转成「你所在时区的日期」。不能用 toISOString，那样会按 UTC 切日，
+ *  凌晨的记录会掉到前一天去。 */
 export function localDay(ts: number): string {
   const d = new Date(ts)
   return (
@@ -67,8 +68,11 @@ export function ingestRows(db: Db, rows: DshUsage[]): { inserted: number; skippe
 }
 
 /**
- * 全量扫描。DSH 的 zstd 无法按字节续读，所以按 (mtime,size) 判断变没变；
- * 没变就跳过，变了整篇重解，靠 (source,dedupe_key) 保证幂等。
+ * 扫描所有日志文件并写进数据库。
+ *
+ * 压缩过的文件没法从中间接着读，所以做法是：先看文件大小和修改时间，
+ * 没变就直接跳过；变了就整个重新解析一遍。重复解析不会产生重复记录，
+ * 因为入库时按「来源 + 会话 ID + 序号」去重。
  */
 export async function ingestDsh(db: Db, roots: string[], opts: { force?: boolean } = {}): Promise<IngestResult> {
   const result: IngestResult = { files: 0, parsed: 0, inserted: 0, skipped: 0, errors: [] }
