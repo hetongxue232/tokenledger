@@ -12,6 +12,8 @@ export interface ReconRow {
   status: ReconStatus
   basis: DiffBasis
   requestCount: number
+  /** 原始 token 用量。没接价格时，这是唯一能看见的数。 */
+  tokens: { input: number; output: number; cacheRead: number; cacheWrite: number }
   reasons: string[]
 }
 

@@ -3,7 +3,7 @@ import { api } from "@/api/client"
 import { DiffTable } from "@/components/DiffTable"
 import { Alert } from "@/components/ui/alert"
 import { Select } from "@/components/ui/select"
-import { formatCents, formatPct } from "@/lib/format"
+import { formatCents, formatInt, formatPct } from "@/lib/format"
 import type { ReconResponse } from "@/types"
 
 const RANGES = [
@@ -77,6 +77,7 @@ export function Recon() {
             value={`${formatCents(data.totals.diffCents)} ${formatPct(data.totals.diffPct)}`}
             tone={data.totals.diffPct !== null && Math.abs(data.totals.diffPct) > 10 ? "fail" : undefined}
           />
+          <Stat label="未定价 tokens" value={formatInt(data.unpricedTokens)} />
         </div>
       )}
 

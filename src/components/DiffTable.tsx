@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { Fragment, useState } from "react"
 import {
   createColumnHelper,
   flexRender,
@@ -10,7 +10,7 @@ import {
 } from "@tanstack/react-table"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { StatusBadge } from "@/components/ui/badge"
-import { formatCents, formatPct } from "@/lib/format"
+import { formatCents, formatInt, formatPct } from "@/lib/format"
 import type { ReconRow, ReconStatus } from "@/types"
 
 const STATUS_LABEL: Record<ReconStatus, string> = {
@@ -21,6 +21,9 @@ const STATUS_LABEL: Record<ReconStatus, string> = {
 }
 
 const col = createColumnHelper<ReconRow>()
+
+const moneyTone = (st: ReconStatus) =>
+  st === "fail" ? "text-fail" : st === "warn" ? "text-warn" : "text-muted-foreground"
 
 const columns = [
   col.accessor("date", {
@@ -36,46 +39,53 @@ const columns = [
       </div>
     ),
   }),
+  col.display({
+    id: "tokens",
+    header: "用量",
+    cell: (c) => {
+      const t = c.row.original.tokens
+      const total = t.input + t.output + t.cacheRead + t.cacheWrite
+      return (
+        <div className="flex flex-col items-end">
+          <span className="tabular-nums">{formatInt(total)}</span>
+          <span className="text-[10px] tabular-nums text-muted-foreground">
+            入 {formatInt(t.input)} · 出 {formatInt(t.output)}
+          </span>
+        </div>
+      )
+    },
+  }),
   col.accessor("localCents", {
     header: "本地估算",
-    cell: (c) => <span className="tabular-nums text-right block">{formatCents(c.getValue())}</span>,
+    cell: (c) => (
+      <span className={"block text-right tabular-nums " + moneyTone(c.row.original.status)}>
+        {formatCents(c.getValue())}
+      </span>
+    ),
   }),
   col.accessor("billedCents", {
     header: "厂商账单",
-    cell: (c) => <span className="tabular-nums text-right block">{formatCents(c.getValue())}</span>,
+    cell: (c) => (
+      <span className="block text-right tabular-nums text-muted-foreground">
+        {formatCents(c.getValue())}
+      </span>
+    ),
   }),
   col.accessor("diffCents", {
     header: "差额",
-    cell: (c) => {
-      const v = c.getValue()
-      const st = c.row.original.status
-      return (
-        <span
-          className={
-            "tabular-nums text-right block " +
-            (st === "fail" ? "text-fail" : st === "warn" ? "text-warn" : "text-muted-foreground")
-          }
-        >
-          {formatCents(v)}
-        </span>
-      )
-    },
+    cell: (c) => (
+      <span className={"block text-right tabular-nums " + moneyTone(c.row.original.status)}>
+        {formatCents(c.getValue())}
+      </span>
+    ),
   }),
   col.accessor("diffPct", {
     header: "差额%",
-    cell: (c) => {
-      const st = c.row.original.status
-      return (
-        <span
-          className={
-            "tabular-nums text-right block " +
-            (st === "fail" ? "text-fail" : st === "warn" ? "text-warn" : "text-muted-foreground")
-          }
-        >
-          {formatPct(c.getValue())}
-        </span>
-      )
-    },
+    cell: (c) => (
+      <span className={"block text-right tabular-nums " + moneyTone(c.row.original.status)}>
+        {formatPct(c.getValue())}
+      </span>
+    ),
   }),
   col.display({
     id: "status",
@@ -138,14 +148,16 @@ export function DiffTable({ rows }: { rows: ReconRow[] }) {
           </TableRow>
         )}
         {table.getRowModel().rows.map((row) => (
-          <>
-            <TableRow key={row.id}>
+          <Fragment key={row.id}>
+            <TableRow>
               {row.getVisibleCells().map((cell) => (
-                <TableCell key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</TableCell>
+                <TableCell key={cell.id}>
+                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                </TableCell>
               ))}
             </TableRow>
             {row.getIsExpanded() && (
-              <TableRow key={row.id + "-d"} className="hover:bg-transparent">
+              <TableRow className="hover:bg-transparent">
                 <TableCell colSpan={columns.length} className="bg-white/[0.02]">
                   <div className="flex flex-col gap-1.5 py-1 text-xs">
                     <div className="text-muted-foreground">
@@ -153,20 +165,22 @@ export function DiffTable({ rows }: { rows: ReconRow[] }) {
                       <span className="mx-2">·</span>
                       对账口径 <span className="text-foreground">{row.original.basis}</span>
                     </div>
-                    {row.original.reasons.length > 0 ? (
-                      <ul className="list-disc pl-4 text-muted-foreground">
-                        {row.original.reasons.map((r, i) => (
-                          <li key={i}>{r}</li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <div className="text-muted-foreground">无差异来源记录</div>
-                    )}
+                    <div className="flex gap-4 tabular-nums text-muted-foreground">
+                      <span>输入 <span className="text-foreground">{formatInt(row.original.tokens.input)}</span></span>
+                      <span>输出 <span className="text-foreground">{formatInt(row.original.tokens.output)}</span></span>
+                      <span>缓存读 <span className="text-foreground">{formatInt(row.original.tokens.cacheRead)}</span></span>
+                      <span>缓存写 <span className="text-foreground">{formatInt(row.original.tokens.cacheWrite)}</span></span>
+                    </div>
+                    <ul className="list-disc pl-4 text-muted-foreground">
+                      {row.original.reasons.map((rs, i) => (
+                        <li key={i}>{rs}</li>
+                      ))}
+                    </ul>
                   </div>
                 </TableCell>
               </TableRow>
             )}
-          </>
+          </Fragment>
         ))}
       </TableBody>
     </Table>

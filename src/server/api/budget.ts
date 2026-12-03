@@ -1,49 +1,59 @@
 import { Hono } from "hono"
 import type { BudgetResponse, BudgetScope } from "@/types"
+import type { Db } from "../db/schema"
 
-export const budgetRoutes = new Hono()
-
-/** 本地日期 → YYYY-MM-DD。不能用 toISOString，那会按 UTC 切日，把月初算到上月底。 */
 function localDate(d: Date): string {
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, "0")
-  const day = String(d.getDate()).padStart(2, "0")
-  return `${y}-${m}-${day}`
+  return (
+    d.getFullYear() +
+    "-" +
+    String(d.getMonth() + 1).padStart(2, "0") +
+    "-" +
+    String(d.getDate()).padStart(2, "0")
+  )
 }
 
-function emptyScope(): BudgetScope {
-  return {
-    scope: "global",
-    scopeValue: "全部",
-    period: "monthly",
-    limitCents: 0,
-    warnPct: 90,
-    meteredCents: 0,
-    subscriptionCents: 0,
-    usedCents: 0,
-    pct: 0,
-    // limit=0 时不判 warn/exceeded，避免除零和假告警
-    status: "ok",
-    daysLeft: 0,
-    projectedCents: null,
-  }
+function scopeOf(usedCents: number, limitCents: number): BudgetScope["status"] {
+  if (limitCents <= 0) return "ok"
+  const pct = (usedCents / limitCents) * 100
+  if (pct >= 100) return "exceeded"
+  if (pct >= 90) return "warn"
+  return "ok"
 }
 
-/** 空实现：返回真实结构，未配置预算。接 M3 后读 budgets 表。 */
-function emptyBudget(): BudgetResponse {
-  const now = new Date()
-  const start = new Date(now.getFullYear(), now.getMonth(), 1)
-  const end = new Date(now.getFullYear(), now.getMonth() + 1, 1)
-  const daysLeft = Math.max(0, Math.ceil((end.getTime() - now.getTime()) / 864e5))
+export function budgetRoutes(db: Db) {
+  const r = new Hono()
 
-  return {
-    periodStart: localDate(start),
-    periodEnd: localDate(end),
-    total: { ...emptyScope(), daysLeft },
-    scopes: [],
-    alerts: [],
-    unpricedCount: 0,
-  }
+  r.get("/", (c) => {
+    const now = new Date()
+    const start = new Date(now.getFullYear(), now.getMonth(), 1)
+    const end = new Date(now.getFullYear(), now.getMonth() + 1, 1)
+    const daysLeft = Math.max(0, Math.ceil((end.getTime() - now.getTime()) / 864e5))
+
+    // 预算表未接，limit 恒为 0 → 状态 ok，不产生假告警
+    const total: BudgetScope = {
+      scope: "global",
+      scopeValue: "全部",
+      period: "monthly",
+      limitCents: 0,
+      warnPct: 90,
+      meteredCents: 0,
+      subscriptionCents: 0,
+      usedCents: 0,
+      pct: 0,
+      status: "ok",
+      daysLeft,
+      projectedCents: null,
+    }
+
+    return c.json({
+      periodStart: localDate(start),
+      periodEnd: localDate(end),
+      total,
+      scopes: [],
+      alerts: [],
+      unpricedCount: 0,
+    } satisfies BudgetResponse)
+  })
+
+  return r
 }
-
-budgetRoutes.get("/", (c) => c.json(emptyBudget()))
