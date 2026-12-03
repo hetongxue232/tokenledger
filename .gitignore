@@ -1,0 +1,37 @@
+# deps
+node_modules/
+.pnpm-store/
+
+# build output
+dist/
+*.tsbuildinfo
+
+# local mock / scratch data — 绝不提交
+.mock/
+*.local.json
+mock*.json
+
+# runtime database & exports
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.csv
+*.xlsx
+
+# local config（可能含路径/密钥/预算）
+config.json
+config.local.*
+
+# logs
+*.log
+npm-debug.log*
+
+# editor / OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
