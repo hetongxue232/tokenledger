@@ -8,8 +8,17 @@
 
 ```bash
 npm install
-npm run dev          # → http://localhost:5173
+npm run dev:all      # 前端 5173 + 后端 8787
 ```
+
+只起一边：
+
+```bash
+npm run dev          # 仅前端 http://localhost:5173
+npm run dev:api      # 仅后端 http://127.0.0.1:8787
+```
+
+后端目前是**空实现**：返回真实结构，数据为空。`/api/recon` 返回 `rows: []` 且 `billedSource: "missing"`；`/api/budget` 返回未配置状态。采集器未实现。
 
 生产构建：
 
