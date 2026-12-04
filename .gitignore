@@ -21,9 +21,11 @@ data/
 *.csv
 *.xlsx
 
-# local config（可能含路径/密钥/预算）
+# local config（可能含你自己的模型名、项目路径、预算数字）
 config.json
 config.local.*
+config/prices.json
+config/budget.json
 
 # logs
 *.log

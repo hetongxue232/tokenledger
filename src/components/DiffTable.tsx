@@ -18,12 +18,20 @@ const STATUS_LABEL: Record<ReconStatus, string> = {
   warn: "偏差",
   fail: "差异大",
   unbilled: "仅本地",
+  unpriced: "未定价",
+  pending_bill: "待对账",
 }
 
 const col = createColumnHelper<ReconRow>()
 
 const moneyTone = (st: ReconStatus) =>
-  st === "fail" ? "text-fail" : st === "warn" ? "text-warn" : "text-muted-foreground"
+  st === "fail"
+    ? "text-fail"
+    : st === "warn"
+      ? "text-warn"
+      : st === "unpriced"
+        ? "text-muted-foreground/60"
+        : "text-foreground"
 
 const columns = [
   col.accessor("date", {

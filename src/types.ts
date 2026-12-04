@@ -1,4 +1,5 @@
-export type ReconStatus = "ok" | "warn" | "fail" | "unbilled"
+/** 未定价 = 价格表里查不到；待对账 = 算出了钱但还没有厂商账单可比 */
+export type ReconStatus = "ok" | "warn" | "fail" | "unbilled" | "unpriced" | "pending_bill"
 export type DiffBasis = "priced" | "unpriced" | "bill_only"
 
 export interface ReconRow {
@@ -30,6 +31,9 @@ export interface ReconResponse {
   unpricedCount: number
   unpricedTokens: number
   billedSource: "configured" | "missing"
+  /** 价格表文件路径，方便排查为什么算不出钱 */
+  priceSource?: string
+  priceLoadedAt?: string
 }
 
 export type BudgetStatus = "ok" | "warn" | "exceeded"
@@ -66,4 +70,6 @@ export interface BudgetResponse {
   scopes: BudgetScope[]
   alerts: BudgetAlert[]
   unpricedCount: number
+  priceSource?: string
+  budgetSource?: string
 }

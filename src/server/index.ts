@@ -6,6 +6,8 @@ import { openDb } from "./db/schema"
 import { ingestDsh } from "./ingest/run"
 import { reconRoutes } from "./api/recon"
 import { budgetRoutes } from "./api/budget"
+import { loadPriceTable } from "./pricing/table"
+import { loadBudgetConfig } from "./budget/config"
 
 const db = openDb(config.dbPath)
 
@@ -43,4 +45,10 @@ serve({ fetch: app.fetch, port: config.port, hostname: config.host }, async (inf
       " inserted=" + res.inserted + " skipped=" + res.skipped +
       (res.errors.length ? " errors=" + res.errors.length : "")
   )
+
+  const pt = loadPriceTable()
+  console.log("prices: " + pt.models.size + " 个模型 <- " + pt.source)
+  const bc = loadBudgetConfig()
+  console.log("budget: 上限 " + (bc.globalLimitCents / 100).toFixed(2) + " " +
+    (bc.globalLimitCents > 0 ? "(已配置)" : "(未设上限)") + " <- " + bc.source)
 })
