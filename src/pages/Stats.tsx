@@ -8,6 +8,8 @@ import { MiniBar, PlainTh, SortableTh } from "@/components/ui/sortable-th"
 import { ShareStack, type StackSegment } from "@/components/ShareStack"
 import { UnpricedPanel } from "@/components/UnpricedPanel"
 import { ManualPricePanel } from "@/components/ManualPricePanel"
+import { FilterBar } from "@/components/FilterBar"
+import { ProviderPane } from "@/pages/ProviderPane"
 import { formatCents, formatInt, setCurrency } from "@/lib/format"
 import {
   cacheRatio,
@@ -21,27 +23,36 @@ import {
   type ModelRow,
   type SortDir,
 } from "@/lib/stats"
-import type { StatsDailyResponse, StatsModelResponse, StatsUnpricedResponse } from "@/types"
+import type {
+  StatsDailyResponse,
+  StatsModelResponse,
+  StatsUnpricedResponse,
+  StatsProviderResponse,
+  StatsDetailResponse,
+  WindowSettingsResponse,
+} from "@/types"
 
-const RANGES = [
-  { label: "近 7 天", days: 7 },
-  { label: "近 30 天", days: 30 },
-  { label: "近 90 天", days: 90 },
-]
 
-function isoDate(d: Date) {
-  return d.toISOString().slice(0, 10)
-}
 
-type Dim = "day" | "model"
+type Dim = "day" | "model" | "provider"
 
 export function Stats() {
-  const [days, setDays] = useState(30)
+  /** 全局时间窗口。预算页读同一份，两边口径一致。 */
+  const [win, setWin] = useState<WindowSettingsResponse | null>(null)
   const [dim, setDim] = useState<Dim>("day")
   const [daily, setDaily] = useState<StatsDailyResponse | null>(null)
   const [models, setModels] = useState<StatsModelResponse | null>(null)
   const [unpriced, setUnpriced] = useState<StatsUnpricedResponse | null>(null)
+  const [byProvider, setByProvider] = useState<StatsProviderResponse | null>(null)
   const [err, setErr] = useState<string | null>(null)
+
+  /** 筛选条件。变化时重新拉数据，合计由服务端重算。 */
+  const [filterModel, setFilterModel] = useState("")
+  const [filterProvider, setFilterProvider] = useState("")
+
+  /** 筛选项来源：不受筛选影响的全量清单 */
+  const [allModels, setAllModels] = useState<string[]>([])
+  const [allProviders, setAllProviders] = useState<string[]>([])
 
   /**
    * 分组折叠状态放在 Stats 里，不放 ModelPane 里。
@@ -56,18 +67,33 @@ export function Stats() {
   }, [])
 
   const load = useCallback(() => {
-    const to = isoDate(new Date())
-    const from = isoDate(new Date(Date.now() - days * 864e5))
+    const filter = { model: filterModel || undefined, provider: filterProvider || undefined }
     setErr(null)
-    Promise.all([api.statsDaily(from, to), api.statsByModel(from, to), api.statsUnpriced(from, to)])
-      .then(([d, m, u]) => {
+    // 先拿全局口径，再按它的 from/to 取数——不再各自算日期
+    api
+      .windowSettings()
+      .then((w) => {
+        setWin(w)
+        return Promise.all([
+          api.statsDaily(w.window.from, w.window.to),
+          api.statsByModel(w.window.from, w.window.to, filter),
+          api.statsByProvider(w.window.from, w.window.to, filter),
+          api.statsUnpriced(w.window.from, w.window.to),
+          api.statsByModel(w.window.from, w.window.to),
+          api.statsByProvider(w.window.from, w.window.to),
+        ])
+      })
+      .then(([d, m, p, u, allM, allP]) => {
         setCurrency(d.currency)
         setDaily(d)
         setModels(m)
+        setByProvider(p)
         setUnpriced(u)
+        setAllModels(allM.rows.map((x) => x.model).sort())
+        setAllProviders(allP.rows.map((x) => x.provider).sort())
       })
       .catch((e) => setErr(String(e.message ?? e)))
-  }, [days])
+  }, [filterModel, filterProvider])
 
   useEffect(() => {
     load()
@@ -88,13 +114,21 @@ export function Stats() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center gap-2">
-        <Select value={days} onChange={(e) => setDays(Number(e.target.value))}>
-          {RANGES.map((r) => (
-            <option key={r.days} value={r.days}>
-              {r.label}
+        <Select
+          value={win?.window.mode ?? "calendar-month"}
+          onChange={(e) => {
+            const mode = e.target.value as WindowSettingsResponse["window"]["mode"]
+            // 切换口径是全局的：写完立刻重算，预算页也跟着变
+            api.setWindowMode(mode).then(load).catch((x) => setErr(String(x.message ?? x)))
+          }}
+        >
+          {(win?.options ?? []).map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
             </option>
           ))}
         </Select>
+        <span className="text-[10px] text-muted-foreground">口径（预算页同此）</span>
         <button
           onClick={load}
           className="h-8 rounded-md border border-border px-2.5 text-xs text-muted-foreground hover:text-foreground"
@@ -102,7 +136,7 @@ export function Stats() {
           重新拉取
         </button>
         <span className="ml-auto text-[11px] text-muted-foreground">
-          {daily ? `${daily.from} → ${daily.to}` : ""}
+          {daily ? `${daily.from} → ${daily.to}（${win?.window.label ?? ""} · ${win?.window.dayCount ?? 0} 天）` : ""}
           {daily?.priceVersion ? ` · 价格版本 ${daily.priceVersion}` : ""}
         </span>
       </div>
@@ -115,14 +149,42 @@ export function Stats() {
         items={[
           { value: "day", label: "按天", count: dayRows.length || undefined },
           { value: "model", label: "按模型", count: models?.totals.models || undefined },
+          {
+            value: "provider",
+            label: "按服务商",
+            count: byProvider?.totals.providers || undefined,
+          },
         ]}
       />
 
-      {dim === "day" ? (
-        <DailyPane rows={dayRows} data={daily} />
-      ) : (
-        <ModelPane groups={groups} data={models} collapsed={collapsed} onToggleGroup={toggleGroup} />
+      {dim !== "day" && (
+        <FilterBar
+          models={allModels}
+          providers={allProviders}
+          model={filterModel}
+          provider={filterProvider}
+          onModel={setFilterModel}
+          onProvider={setFilterProvider}
+          onReset={() => {
+            setFilterModel("")
+            setFilterProvider("")
+          }}
+          activeCount={(filterModel ? 1 : 0) + (filterProvider ? 1 : 0)}
+        />
       )}
+
+      {dim === "day" && <DailyPane rows={dayRows} data={daily} />}
+      {dim === "model" && (
+        <ModelPane
+          groups={groups}
+          data={models}
+          collapsed={collapsed}
+          onToggleGroup={toggleGroup}
+          from={win?.window.from ?? ""}
+          to={win?.window.to ?? ""}
+        />
+      )}
+      {dim === "provider" && <ProviderPane data={byProvider} from={win?.window.from ?? ""} to={win?.window.to ?? ""} />}
 
       <UnpricedPanel data={unpriced} currency={daily?.currency} onRepriced={load} />
       <ManualPricePanel onChanged={load} />
@@ -210,7 +272,7 @@ function DailyPane({ rows, data }: { rows: DailyRow[]; data: StatsDailyResponse 
                 <TableCell className="text-right tabular-nums">
                   {r.unpriced > 0 ? <span className="text-warn">{r.unpriced}</span> : "—"}
                 </TableCell>
-              </TableRow>
+                      </TableRow>
             ))}
           </TableBody>
         </Table>
@@ -236,6 +298,8 @@ function ModelPane({
   data,
   collapsed,
   onToggleGroup,
+  from,
+  to,
 }: {
   groups: Array<{
     id: GroupId
@@ -248,7 +312,29 @@ function ModelPane({
   data: StatsModelResponse | null
   collapsed: Record<GroupId, boolean>
   onToggleGroup: (id: GroupId) => void
+  from: string
+  to: string
 }) {
+  /** 展开的模型 → 它的服务商明细。点一下才请求。 */
+  const [expanded, setExpanded] = useState<Record<string, StatsDetailResponse | null>>({})
+  const toggleModel = useCallback(
+    (model: string) => {
+      setExpanded((prev) => {
+        const next = { ...prev }
+        if (model in next) {
+          delete next[model]
+          return next
+        }
+        next[model] = null
+        api
+          .statsModelDetail(from, to, model)
+          .then((d) => setExpanded((cur) => ({ ...cur, [model]: d })))
+          .catch(() => setExpanded((cur) => ({ ...cur, [model]: null })))
+        return next
+      })
+    },
+    [from, to]
+  )
   /**
    * 排序状态按组独立保存。
    * 用 Record 而不是共享一个 state，是为了「点官方组表头不影响外部组」。
@@ -359,7 +445,7 @@ function ModelPane({
                   onClick={() => onToggleGroup(g.id)}
                   aria-expanded={!isCollapsed}
                 >
-                  <TableCell colSpan={10} className="py-2">
+                  <TableCell colSpan={11} className="py-2">
                     <div className="flex items-center gap-2">
                       <span className="inline-block w-3 text-[10px] text-muted-foreground">
                         {isCollapsed ? "▶" : "▼"}
@@ -387,12 +473,20 @@ function ModelPane({
                 !isCollapsed && !empty && (
                   <TableRow key={`head-${g.id}`} className="hover:bg-transparent">
                     <SortableTh
-                      label="模型 / 服务商"
+                      label="模型"
                       sortKey="model"
                       activeKey={st.key}
                       dir={st.dir}
                       onSort={(k) => onSort(g.id, k)}
-                      className="min-w-[190px] pl-8"
+                      className="min-w-[180px] pl-8"
+                    />
+                    <SortableTh
+                      label="服务商"
+                      sortKey="providers"
+                      activeKey={st.key}
+                      dir={st.dir}
+                      onSort={(k) => onSort(g.id, k)}
+                      className="min-w-[120px]"
                     />
                     <SortableTh
                       label="金额"
@@ -458,14 +552,25 @@ function ModelPane({
                 /* ---------- 组内数据行 ---------- */
                 !isCollapsed &&
                   !empty &&
-                  g.rows.map((r) => (
-                    <TableRow key={`${g.id}-${r.model}`}>
-                      <TableCell className="min-w-[190px] pl-8">
-                        <div className="whitespace-nowrap font-medium">{r.model}</div>
-                        <div className="whitespace-nowrap text-[10px] text-muted-foreground">
+                  g.rows.map((r) => {
+                    const isOpen = r.model in expanded
+                    const detail = expanded[r.model]
+                    return [
+                      <TableRow key={`${g.id}-${r.model}`} className="cursor-pointer">
+                        <TableCell
+                          className="min-w-[180px] pl-8"
+                          onClick={() => toggleModel(r.model)}
+                        >
+                          <div className="flex items-center gap-1.5 whitespace-nowrap font-medium">
+                            <span className="inline-block w-2.5 text-[9px] text-muted-foreground">
+                              {isOpen ? "▼" : "▶"}
+                            </span>
+                            {r.model}
+                          </div>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-[11px] text-muted-foreground">
                           {r.providers ?? "—"}
-                        </div>
-                      </TableCell>
+                        </TableCell>
                       <TableCell className="text-right font-medium tabular-nums">
                         {formatCents(r.cost_cents)}
                       </TableCell>
@@ -497,13 +602,54 @@ function ModelPane({
                       <TableCell className="text-right tabular-nums">
                         {r.unpriced > 0 ? <span className="text-warn">{r.unpriced}</span> : "—"}
                       </TableCell>
-                    </TableRow>
-                  )),
+                    </TableRow>,
+
+                    /* ---------- 展开后的服务商明细 ---------- */
+                    isOpen &&
+                      (detail ? (
+                        detail.rows.map((d) => (
+                          <TableRow key={`${g.id}-${r.model}-${d.provider}`} className="bg-white/[0.02]">
+                            <TableCell className="pl-14 text-[11px] text-muted-foreground">
+                              └ {d.provider}
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap text-[11px] text-muted-foreground">
+                            
+                            </TableCell>
+                            <TableCell className="text-right text-[11px] tabular-nums">
+                              {formatCents(d.cost_cents)}
+                            </TableCell>
+                            <TableCell colSpan={3} />
+                            <TableCell className="text-right text-[11px] tabular-nums text-muted-foreground">
+                              {formatInt(d.requests)}
+                            </TableCell>
+                            <TableCell className="text-right text-[11px] tabular-nums text-muted-foreground">
+                              {formatInt(d.input_tokens + d.output_tokens)}
+                            </TableCell>
+                            <TableCell className="text-right text-[11px] tabular-nums text-muted-foreground">
+                              {formatInt(d.cache_read)}
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap text-right text-[11px] tabular-nums text-muted-foreground">
+                              {d.first_day.slice(5)} → {d.last_day.slice(5)}
+                            </TableCell>
+                            <TableCell className="text-right text-[11px] tabular-nums">
+                              {d.unpriced > 0 ? <span className="text-warn">{d.unpriced}</span> : "—"}
+                            </TableCell>
+                          </TableRow>
+                        ))
+                      ) : (
+                        <TableRow key={`${g.id}-${r.model}-loading`}>
+                          <TableCell colSpan={11} className="pl-14 text-[11px] text-muted-foreground">
+                            明细加载中…
+                          </TableCell>
+                        </TableRow>
+                      )),
+                  ]
+                }),
 
                 /* ---------- 空组提示 ---------- */
                 !isCollapsed && empty && (
                   <TableRow key={`empty-${g.id}`} className="hover:bg-transparent">
-                    <TableCell colSpan={10} className="py-5 text-center text-xs text-muted-foreground">
+                    <TableCell colSpan={11} className="py-5 text-center text-xs text-muted-foreground">
                       {g.label}没有数据
                     </TableCell>
                   </TableRow>

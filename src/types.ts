@@ -87,6 +87,10 @@ export interface BudgetResponse {
   currency?: string
   priceSource?: string
   budgetSource?: string
+  /** 时间窗口口径，和统计页共用同一个设置 */
+  windowLabel?: string
+  windowMode?: string
+  windowDayCount?: number
 }
 /* ---------- 统计聚合 ---------- */
 
@@ -174,4 +178,75 @@ export interface StatsUnpricedResponse {
   hint: string
   totals: { models: number; requests: number; tokens: number }
   rows: StatsUnpricedRow[]
+}
+/** 按服务商聚合的一行 */
+export interface StatsProviderRow {
+  provider: string
+  models: string
+  modelCount: number
+  requests: number
+  cost_cents: number
+  unpriced: number
+  input_tokens: number
+  output_tokens: number
+  cache_read: number
+  cache_write: number
+  first_day: string
+  last_day: string
+  group: StatsGroupId
+  groupLabel: string
+}
+
+export interface StatsProviderResponse {
+  from: string
+  to: string
+  currency: string
+  priceVersion: string
+  basis: string
+  totals: { providers: number; requests: number; costCents: number; unpricedRequests: number }
+  groups: StatsGroupSummary[]
+  rows: StatsProviderRow[]
+}
+
+/** 下钻明细：某个模型按服务商拆开 */
+export interface StatsDetailRow {
+  provider: string
+  requests: number
+  cost_cents: number
+  unpriced: number
+  input_tokens: number
+  output_tokens: number
+  cache_read: number
+  cache_write: number
+  first_day: string
+  last_day: string
+}
+
+export interface StatsDetailResponse {
+  from: string
+  to: string
+  model?: string
+  provider?: string
+  currency: string
+  totals: { providers: number; requests: number; costCents: number }
+  rows: StatsDetailRow[]
+}
+/** 统一时间窗口设置 */
+export type WindowMode = "calendar-month" | "rolling-7d" | "rolling-30d" | "rolling-90d"
+
+export interface WindowSetting {
+  mode: WindowMode
+  label: string
+  source: string
+  from: string
+  to: string
+  dayCount: number
+  periodDays: number
+  elapsedDays: number
+  remainingDays: number
+}
+
+export interface WindowSettingsResponse {
+  window: WindowSetting
+  options: Array<{ value: WindowMode; label: string; description: string }>
 }

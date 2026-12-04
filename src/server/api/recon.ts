@@ -3,6 +3,8 @@ import type { ReconResponse, ReconRow, ReconStatus, ReconConfidence } from "@/ty
 import type { Db } from "../db/schema"
 import { loadPriceTable, type PriceTable } from "../pricing/table"
 import { backfillCosts, countPending } from "../pricing/backfill"
+import { computeWindow } from "@/lib/window"
+import { loadWindowConfig } from "../window-config"
 
 function statusOf(diffPct: number | null): ReconStatus {
   if (diffPct === null) return "unbilled"
@@ -32,8 +34,10 @@ export function reconRoutes(db: Db) {
   let table: PriceTable = loadPriceTable()
 
   r.get("/", (c) => {
-    const to = c.req.query("to") ?? new Date().toISOString().slice(0, 10)
-    const from = c.req.query("from") ?? new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10)
+    // 没传范围时用全局统一口径
+    const fallback = computeWindow(loadWindowConfig().mode)
+    const to = c.req.query("to") ?? fallback.to
+    const from = c.req.query("from") ?? fallback.from
     const vendor = c.req.query("vendor") ?? "all"
 
     if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(from) || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(to)) {

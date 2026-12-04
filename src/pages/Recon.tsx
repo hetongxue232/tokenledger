@@ -12,8 +12,15 @@ const RANGES = [
   { label: "近 90 天", days: 90 },
 ]
 
+/**
+ * 本地日期。不能用 toISOString()——那是 UTC，
+ * 北京时间凌晨会算成昨天，西半球时区晚上会算成明天。
+ */
 function isoDate(d: Date) {
-  return d.toISOString().slice(0, 10)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, "0")
+  const day = String(d.getDate()).padStart(2, "0")
+  return `${y}-${m}-${day}`
 }
 
 export function Recon() {

@@ -1,6 +1,8 @@
 import { Hono } from "hono"
 import type { Db } from "../db/schema"
 import { loadPriceTable, type PriceTable } from "../pricing/table"
+import { computeWindow } from "@/lib/window"
+import { loadWindowConfig } from "../window-config"
 import {
   classifyProviders,
   loadGroupConfig,
@@ -56,8 +58,10 @@ export function statsRoutes(db: Db) {
 
   /** 日期参数校验，和 /api/recon 一模一样 */
   const parseRange = (c: { req: { query: (k: string) => string | undefined } }) => {
-    const to = c.req.query("to") ?? new Date().toISOString().slice(0, 10)
-    const from = c.req.query("from") ?? new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10)
+    // 没传范围时用全局统一口径，和预算页保持一致
+    const fallback = computeWindow(loadWindowConfig().mode)
+    const to = c.req.query("to") ?? fallback.to
+    const from = c.req.query("from") ?? fallback.from
     if (!DATE_RE.test(from) || !DATE_RE.test(to)) return { err: "invalid_date_range" as const, from, to }
     if (from > to) return { err: "from_after_to" as const, from, to }
     return { from, to }
@@ -116,9 +120,47 @@ export function statsRoutes(db: Db) {
    *
    * 按模型聚合：每个模型的请求数、总金额、token 用量、起止日期。
    */
+  /**
+   * 筛选条件。model 精确匹配，provider 用「包含」匹配
+   * （写 openrouter 能命中 openrouter-pro、my-openrouter-gateway）。
+   *
+   * WHERE 子句在 SQL 里拼，不是前端过滤——这样 totals 和 groups 小计
+   * 天然跟着筛选变，不会出现「表里少了行、汇总还是全量」的错位。
+   */
+  const buildFilter = (c: { req: { query: (k: string) => string | undefined } }) => {
+    const clauses: string[] = []
+    const params: string[] = []
+
+    const model = c.req.query("model")
+    if (model) {
+      clauses.push("model = ?")
+      params.push(model)
+    }
+
+    // provider 默认「包含」匹配，方便筛选框看一个网关族。
+    // providerExact 给下钻用：从某个服务商行点进去必须精确，否则
+    // 否则 gw 会把 gw-global 的钱算进来，明细合计和表头对不上。
+    const providerExact = c.req.query("providerExact")
+    const provider = c.req.query("provider")
+
+    if (providerExact) {
+      clauses.push("provider = ?")
+      params.push(providerExact)
+    } else if (provider) {
+      clauses.push("provider LIKE ?")
+      params.push("%" + provider + "%")
+    }
+
+    return {
+      sql: clauses.length ? " AND " + clauses.join(" AND ") : "",
+      params,
+    }
+  }
+
   r.get("/by-model", (c) => {
     const range = parseRange(c)
     if ("err" in range) return c.json({ error: range.err, from: range.from, to: range.to }, 400)
+    const filter = buildFilter(c)
 
     const rows = db
       .prepare(
@@ -134,11 +176,11 @@ export function statsRoutes(db: Db) {
            MIN(day) AS first_day,
            MAX(day) AS last_day
          FROM requests
-         WHERE day >= ? AND day <= ?
+         WHERE day >= ? AND day <= ?` + filter.sql + `
          GROUP BY model
          ORDER BY cost_cents DESC`
       )
-      .all(range.from, range.to) as unknown as ByModelRow[]
+      .all(range.from, range.to, ...filter.params) as unknown as ByModelRow[]
 
     // 给每一行打上来源分组：官方 / 外部接入
     const tagged = rows.map((x) => {
@@ -178,6 +220,133 @@ export function statsRoutes(db: Db) {
       groups: groupSummary,
       groupConfigSource: groups.source,
       rows: tagged,
+    })
+  })
+
+  /**
+   * GET /api/stats/by-provider?from&to&model&provider
+   *
+   * 按服务商聚合。同一个服务商下的模型合并成一行，
+   * 用于「哪个网关最烧钱」这个视角。
+   */
+  r.get("/by-provider", (c) => {
+    const range = parseRange(c)
+    if ("err" in range) return c.json({ error: range.err, from: range.from, to: range.to }, 400)
+    const filter = buildFilter(c)
+
+    interface ByProviderRow {
+      provider: string
+      models: string
+      modelCount: number
+      requests: number
+      cost_cents: number
+      unpriced: number
+      input_tokens: number
+      output_tokens: number
+      cache_read: number
+      cache_write: number
+      first_day: string
+      last_day: string
+    }
+
+    const rows = db
+      .prepare(
+        `SELECT COALESCE(provider, '(未知)') AS provider,
+           GROUP_CONCAT(DISTINCT model) AS models,
+           COUNT(DISTINCT model) AS modelCount,
+           COUNT(*) AS requests,
+           COALESCE(SUM(cost_cents), 0) AS cost_cents,
+           SUM(CASE WHEN cost_cents IS NULL THEN 1 ELSE 0 END) AS unpriced,
+           SUM(input_tokens)  AS input_tokens,
+           SUM(output_tokens) AS output_tokens,
+           SUM(cache_read)    AS cache_read,
+           SUM(cache_write)   AS cache_write,
+           MIN(day) AS first_day,
+           MAX(day) AS last_day
+         FROM requests
+         WHERE day >= ? AND day <= ?` + filter.sql + `
+         GROUP BY COALESCE(provider, '(未知)')
+         ORDER BY cost_cents DESC`
+      )
+      .all(range.from, range.to, ...filter.params) as unknown as ByProviderRow[]
+
+    const tagged = rows.map((x) => {
+      const meta = classifyProviders(x.provider, groups)
+      return { ...x, group: meta.id as GroupId, groupLabel: meta.label }
+    })
+
+    const groupSummary = (["official", "external"] as GroupId[]).map((id) => {
+      const list = tagged.filter((x) => x.group === id)
+      return {
+        id,
+        label: id === "official" ? OFFICIAL_LABEL : EXTERNAL_LABEL,
+        providers: list.length,
+        requests: list.reduce((s, x) => s + x.requests, 0),
+        costCents: list.reduce((s, x) => s + x.cost_cents, 0),
+        unpricedRequests: list.reduce((s, x) => s + x.unpriced, 0),
+      }
+    })
+
+    return c.json({
+      from: range.from,
+      to: range.to,
+      currency: table.currency,
+      priceVersion: table.version,
+      basis: "stored_cost",
+      totals: {
+        providers: tagged.length,
+        requests: tagged.reduce((s, x) => s + x.requests, 0),
+        costCents: tagged.reduce((s, x) => s + x.cost_cents, 0),
+        unpricedRequests: tagged.reduce((s, x) => s + x.unpriced, 0),
+      },
+      groups: groupSummary,
+      rows: tagged,
+    })
+  })
+
+  /**
+   * GET /api/stats/model-detail?model=X&from&to
+   *
+   * 下钻：某个模型按服务商拆开的明细行。
+   * 点模型名时调这个，看到「哪个网关在跑这个模型、各花了多少」。
+   */
+  r.get("/model-detail", (c) => {
+    const range = parseRange(c)
+    if ("err" in range) return c.json({ error: range.err, from: range.from, to: range.to }, 400)
+
+    const model = c.req.query("model")
+    if (!model) return c.json({ error: "missing_model", message: "要传 model 参数" }, 400)
+
+    const rows = db
+      .prepare(
+        `SELECT COALESCE(provider, '(未知)') AS provider,
+           COUNT(*) AS requests,
+           COALESCE(SUM(cost_cents), 0) AS cost_cents,
+           SUM(CASE WHEN cost_cents IS NULL THEN 1 ELSE 0 END) AS unpriced,
+           SUM(input_tokens)  AS input_tokens,
+           SUM(output_tokens) AS output_tokens,
+           SUM(cache_read)    AS cache_read,
+           SUM(cache_write)   AS cache_write,
+           MIN(day) AS first_day,
+           MAX(day) AS last_day
+         FROM requests
+         WHERE day >= ? AND day <= ? AND model = ?
+         GROUP BY COALESCE(provider, '(未知)')
+         ORDER BY cost_cents DESC`
+      )
+      .all(range.from, range.to, model) as unknown as Array<Record<string, unknown>>
+
+    return c.json({
+      from: range.from,
+      to: range.to,
+      model,
+      currency: table.currency,
+      totals: {
+        providers: rows.length,
+        requests: rows.reduce((s, x) => s + Number(x.requests), 0),
+        costCents: rows.reduce((s, x) => s + Number(x.cost_cents), 0),
+      },
+      rows,
     })
   })
 

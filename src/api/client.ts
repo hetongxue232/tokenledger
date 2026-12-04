@@ -4,6 +4,10 @@ import type {
   StatsDailyResponse,
   StatsModelResponse,
   StatsUnpricedResponse,
+  StatsProviderResponse,
+  StatsDetailResponse,
+  WindowSettingsResponse,
+  WindowMode,
 } from "@/types"
 
 // 页面拿数据的唯一入口。全部走 HTTP，不直接读数据库——
@@ -36,8 +40,33 @@ export const api = {
   budget: () => get<BudgetResponse>("/api/budget"),
   statsDaily: (from: string, to: string) =>
     get<StatsDailyResponse>(`/api/stats/daily?from=${from}&to=${to}`),
-  statsByModel: (from: string, to: string) =>
-    get<StatsModelResponse>(`/api/stats/by-model?from=${from}&to=${to}`),
+  /** 按模型聚合。传 model/provider 会在服务端过滤，totals 跟着重算。 */
+  statsByModel: (from: string, to: string, filter: { model?: string; provider?: string } = {}) => {
+    const q = new URLSearchParams({ from, to })
+    if (filter.model) q.set("model", filter.model)
+    if (filter.provider) q.set("provider", filter.provider)
+    return get<StatsModelResponse>(`/api/stats/by-model?${q}`)
+  },
+
+  /** 按服务商聚合，同样支持筛选 */
+  statsByProvider: (from: string, to: string, filter: { model?: string; provider?: string } = {}) => {
+    const q = new URLSearchParams({ from, to })
+    if (filter.model) q.set("model", filter.model)
+    if (filter.provider) q.set("provider", filter.provider)
+    return get<StatsProviderResponse>(`/api/stats/by-provider?${q}`)
+  },
+
+  /** 下钻到某个服务商：providerExact 精确匹配，保证明细合计等于表头金额 */
+  statsByProviderExact: (from: string, to: string, provider: string) => {
+    const q = new URLSearchParams({ from, to, providerExact: provider })
+    return get<StatsModelResponse>(`/api/stats/by-model?${q}`)
+  },
+
+  /** 下钻：某个模型按服务商拆开的明细 */
+  statsModelDetail: (from: string, to: string, model: string) => {
+    const q = new URLSearchParams({ from, to, model })
+    return get<StatsDetailResponse>(`/api/stats/model-detail?${q}`)
+  },
   statsUnpriced: (from: string, to: string) =>
     get<StatsUnpricedResponse>(`/api/stats/unpriced?from=${from}&to=${to}`),
 
@@ -78,6 +107,12 @@ export const api = {
       diffCents: number
       results: Array<{ model: string; rows: number; peakRows: number; offpeakRows: number }>
     }>("POST", "/api/prices/reprice-period", {}),
+
+  /** 全局时间窗口口径（预算页和统计页共用） */
+  windowSettings: () => get<WindowSettingsResponse>("/api/settings/window"),
+
+  setWindowMode: (mode: WindowMode) =>
+    send<{ ok: boolean } & WindowSettingsResponse>("POST", "/api/settings/window", { mode }),
 
   listManualPrices: () =>
     get<{ count: number; rows: Array<{ model: string; input: number; output: number; cache_read: number; cache_write: number; note: string | null; created_at: number; updated_at: number }> }>(

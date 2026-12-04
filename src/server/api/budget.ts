@@ -3,6 +3,8 @@ import type { BudgetResponse, BudgetAlert, BudgetScope } from "@/types"
 import type { Db } from "../db/schema"
 import { loadPriceTable, type PriceTable } from "../pricing/table"
 import { loadBudgetConfig, type BudgetConfig } from "../budget/config"
+import { computeWindow } from "@/lib/window"
+import { loadWindowConfig } from "../window-config"
 
 function localDate(d: Date): string {
   return (
@@ -47,14 +49,15 @@ export function budgetRoutes(db: Db) {
   let budgetCfg: BudgetConfig = loadBudgetConfig()
 
   r.get("/", (c) => {
+    // 口径由全局设置决定，和统计页读同一份配置，两边数字才对得上
+    const cfg = loadWindowConfig()
+    const range = computeWindow(cfg.mode)
+    const elapsedDays = range.elapsedDays
+    const periodDays = range.periodDays
+    const daysLeft = range.remainingDays
+    const periodStart = range.from
+    const periodEnd = range.to
     const now = new Date()
-    const start = new Date(now.getFullYear(), now.getMonth(), 1)
-    const end = new Date(now.getFullYear(), now.getMonth() + 1, 1)
-    const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
-    const dayOfMonth = now.getDate()
-    const daysLeft = Math.max(0, Math.ceil((end.getTime() - now.getTime()) / 864e5))
-    const periodStart = localDate(start)
-    const periodEnd = localDate(end)
 
     const usage = db
       .prepare(
@@ -65,7 +68,7 @@ export function budgetRoutes(db: Db) {
            COALESCE(SUM(cost_cents), 0) AS cost,
            SUM(CASE WHEN cost_cents IS NULL THEN 1 ELSE 0 END) AS unpriced_n
          FROM requests
-         WHERE day >= ? AND day < ?
+         WHERE day >= ? AND day <= ?
          GROUP BY model, provider`
       )
       .all(periodStart, periodEnd) as unknown as UsageRow[]
@@ -89,7 +92,7 @@ export function budgetRoutes(db: Db) {
     // 订阅摊销：月费按已过天数比例计入
     const subscriptions = budgetCfg.subscriptions.map((s) => {
       const monthlyCents = Math.round(s.月费 * 100)
-      const accrued = accruedSubscriptionCents(monthlyCents, dayOfMonth, daysInMonth)
+      const accrued = accruedSubscriptionCents(monthlyCents, elapsedDays, periodDays)
       return { name: s.名称, vendor: s.服务商, monthlyCents, accrued }
     })
     const totalSubscription = subscriptions.reduce((a, s) => a + s.accrued, 0)
@@ -100,8 +103,8 @@ export function budgetRoutes(db: Db) {
 
     // 按当前速度线性外推到月底
     const projected =
-      limit > 0 && dayOfMonth > 0
-        ? Math.round((used / dayOfMonth) * daysInMonth)
+      limit > 0 && elapsedDays > 0
+        ? Math.round((used / elapsedDays) * periodDays)
         : null
 
     const total: BudgetScope = {
@@ -138,7 +141,7 @@ export function budgetRoutes(db: Db) {
         pct: vLimit > 0 ? Math.min(999, (u / vLimit) * 100) : 0,
         status: statusOf(u, vLimit, budgetCfg.warnPct),
         daysLeft,
-        projectedCents: vLimit > 0 && dayOfMonth > 0 ? Math.round((u / dayOfMonth) * daysInMonth) : null,
+        projectedCents: vLimit > 0 && elapsedDays > 0 ? Math.round((u / elapsedDays) * periodDays) : null,
       })
     }
 
@@ -147,7 +150,7 @@ export function budgetRoutes(db: Db) {
       const projRows = db
         .prepare(
           `SELECT project_path, COALESCE(SUM(cost_cents), 0) AS cost
-           FROM requests WHERE day >= ? AND day < ?
+           FROM requests WHERE day >= ? AND day <= ?
            GROUP BY project_path`
         )
         .all(periodStart, periodEnd) as unknown as Array<{
@@ -175,7 +178,7 @@ export function budgetRoutes(db: Db) {
           pct: pLimit > 0 ? Math.min(999, (u / pLimit) * 100) : 0,
           status: statusOf(u, pLimit, budgetCfg.warnPct),
           daysLeft,
-          projectedCents: pLimit > 0 && dayOfMonth > 0 ? Math.round((u / dayOfMonth) * daysInMonth) : null,
+          projectedCents: pLimit > 0 && elapsedDays > 0 ? Math.round((u / elapsedDays) * periodDays) : null,
         })
       }
     }
@@ -210,6 +213,9 @@ export function budgetRoutes(db: Db) {
     return c.json({
       periodStart,
       periodEnd,
+      windowLabel: range.label,
+      windowMode: range.mode,
+      windowDayCount: range.dayCount,
       total,
       scopes,
       alerts,

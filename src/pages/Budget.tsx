@@ -29,14 +29,17 @@ export function Budget() {
       <section className="rounded-md border border-border bg-card px-4 py-4">
         <div className="mb-2 flex items-baseline justify-between">
           <div className="text-sm">
-            本期已用 <span className="tabular-nums">{formatCents(t.usedCents)}</span>
+            {data.windowLabel ?? "本期"}已用 <span className="tabular-nums">{formatCents(t.usedCents)}</span>
+            <span className="ml-1.5 text-[10px] text-muted-foreground">
+              {data.periodStart} → {data.periodEnd}
+            </span>
             <span className="text-muted-foreground"> / 上限 {formatCents(t.limitCents)}</span>
           </div>
           <div className="text-xs text-muted-foreground">
-            剩 {t.daysLeft} 天
+            {t.daysLeft > 0 ? `剩 ${t.daysLeft} 天` : `共 ${data.windowDayCount ?? 0} 天`}
             {t.projectedCents !== null && (
               <>
-                ，按当前速度月底 <span className="tabular-nums">{formatCents(t.projectedCents)}</span>
+                ，按当前速度整期 <span className="tabular-nums">{formatCents(t.projectedCents)}</span>
               </>
             )}
           </div>
