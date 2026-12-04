@@ -39,9 +39,10 @@ export function computeCost(
   table: PriceTable,
   model: string,
   tokens: TokenCounts,
-  provider: string | null = null
+  provider: string | null = null,
+  peers: string[] | null = null
 ): CostResult {
-  const match = lookupPrice(table, model, provider)
+  const match = lookupPrice(table, model, provider, peers)
   if (!match.price) {
     return { cents: null, kind: "none", flags: [] }
   }
@@ -92,9 +93,10 @@ export function priceRow(
   table: PriceTable,
   model: string,
   tokens: TokenCounts,
-  provider: string | null = null
+  provider: string | null = null,
+  peers: string[] | null = null
 ): PricedRow {
-  const r = computeCost(table, model, tokens, provider)
+  const r = computeCost(table, model, tokens, provider, peers)
   return {
     model,
     ...tokens,

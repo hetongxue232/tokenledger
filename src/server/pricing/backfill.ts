@@ -1,6 +1,7 @@
 import type { Db } from "../db/schema"
 import type { PriceTable } from "./table"
 import { computeCost } from "./cost"
+import { buildProviderPeers } from "./peers"
 
 /**
  * 回填：给没有成本的老记录补算。
@@ -56,6 +57,9 @@ export function backfillCosts(
     "SELECT COUNT(*) AS n FROM requests WHERE cost_cents IS NULL AND cost_source IS NULL"
   )
 
+  // 同 provider 的中位价兜底需要这份索引
+  const peers = buildProviderPeers(db)
+
   let filled = 0
   let unpriced = 0
   let batches = 0
@@ -79,7 +83,8 @@ export function backfillCosts(
             cacheRead: r.cache_read,
             cacheWrite: r.cache_write,
           },
-          r.provider
+          r.provider,
+          peers.get(r.provider ?? "") ?? null
         )
 
         if (cost.cents === null) {

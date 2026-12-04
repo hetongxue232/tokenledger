@@ -3,6 +3,7 @@ import { parseDshFile, discoverSessionFiles, type DshUsage } from "./dsh"
 import type { Db } from "../db/schema"
 import type { PriceTable } from "../pricing/table"
 import { computeCost } from "../pricing/cost"
+import { buildProviderPeers } from "../pricing/peers"
 
 export interface IngestResult {
   files: number
@@ -48,6 +49,9 @@ export function ingestRows(
   let inserted = 0
   let skipped = 0
 
+  // 中位价兜底要「同 provider 类比」，先把 provider→模型 的索引捞出来
+  const peers = table ? buildProviderPeers(db) : null
+
   db.exec("BEGIN")
   try {
     for (const r of rows) {
@@ -61,7 +65,8 @@ export function ingestRows(
               cacheRead: r.cacheReadTokens,
               cacheWrite: r.cacheWriteTokens,
             },
-            r.provider
+            r.provider,
+            peers?.get(r.provider ?? "") ?? null
           )
         : null
 

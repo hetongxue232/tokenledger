@@ -208,7 +208,12 @@ function normalize(name: string): string {
  *
  * 查不到时返回 null，调用方必须把金额留空，不能填 0。
  */
-export function lookupPrice(table: PriceTable, model: string, providerHint: string | null = null): PriceMatch {
+export function lookupPrice(
+  table: PriceTable,
+  model: string,
+  providerHint: string | null = null,
+  peers: string[] | null = null
+): PriceMatch {
   const exact = table.models.get(model)
   if (exact) return { price: exact, kind: "exact", matchedKey: model }
 
@@ -225,7 +230,7 @@ export function lookupPrice(table: PriceTable, model: string, providerHint: stri
   }
 
   // 同服务商取中位价。样本少于 3 个不硬凑，宁可留空。
-  const median = medianPriceOf(table, providerHint)
+  const median = medianPriceOf(table, providerHint, peers)
   if (median) return { price: median, kind: "median" }
 
   if (table.fallback) return { price: table.fallback, kind: "fallback" }
@@ -239,12 +244,20 @@ export function lookupPrice(table: PriceTable, model: string, providerHint: stri
  * 用中位数而不是平均数：价格池里有很贵的旗舰模型，平均数会被拽飞。
  * 去头去尾各 10% 再取中位，压掉极端值。
  */
-function medianPriceOf(table: PriceTable, provider: string | null): ModelPrice | null {
-  if (!provider) return null
+function medianPriceOf(
+  table: PriceTable,
+  provider: string | null,
+  peers: string[] | null
+): ModelPrice | null {
+  // 没有 provider 就不知道跟谁类比，直接放弃。
+  // 也不拿全表算——那等于把不同服务商的价格混在一起，估出来的数没有依据。
+  if (!provider || !peers || peers.length === 0) return null
 
+  // 只用「同一个 provider 服务过、且价格表里查得到」的模型做样本。
   const pool: ModelPrice[] = []
-  for (const p of table.models.values()) {
-    if (p.input > 0) pool.push(p)
+  for (const name of peers) {
+    const p = table.models.get(name)
+    if (p && p.input > 0) pool.push(p)
   }
   if (pool.length < 3) return null
 
