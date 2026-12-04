@@ -271,6 +271,36 @@ curl -X POST http://127.0.0.1:8787/api/recon/reload-prices
 
 **官方有价时即使录了手工价也用官方**——官方是权威的，录手工价通常是因为当时没有官方价。
 
+### 恢复官方价
+
+手工价面板里每行有「恢复官方价」按钮。点了之后：
+
+1. 删掉手工价
+2. 把**曾经用手工价算过**的记录（`cost_source = 'manual'`）改回按官方价格表算
+3. 记一条审计
+
+官方也查不到时，这些记录会退回**未定价**，如实反映而不是留个假数。
+
+只动 `manual` 来源的行，其它来源（`exact` / `median` / `fallback`）一律不碰。
+
+### 审计日志
+
+表 `price_audit`，只增不改。记录四类动作：
+
+| action | 什么时候写 |
+|---|---|
+| `manual_set` | 录入或修改手工价，带 before / after |
+| `manual_delete` | 删除手工价（含恢复官方价） |
+| `reprice` | 录完价后补算该模型 |
+| `backfill` | 全量回填 |
+
+查询：
+
+```bash
+curl "http://127.0.0.1:8787/api/prices/audit?limit=20"
+curl "http://127.0.0.1:8787/api/prices/audit?model=some-model"
+```
+
 已经入库的旧记录不会因为录价而重算（历史成本定值不变），
 但**未定价的记录会被补齐**，新记录也按新价算。
 

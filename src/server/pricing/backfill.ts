@@ -3,6 +3,7 @@ import type { PriceTable } from "./table"
 import { computeCost } from "./cost"
 import { buildProviderPeers } from "./peers"
 import { loadManualPrices } from "./manual"
+import { recordAudit } from "./audit"
 
 /**
  * 回填：给没有成本的老记录补算。
@@ -117,6 +118,12 @@ export function backfillCosts(
   }
 
   const left = countLeft.get() as { n: number }
+
+  recordAudit(db, "backfill", {
+    detail: { filled, unpriced, batches, priceVersion: table.version },
+    rowsAffected: filled,
+  })
+
   return { filled, remaining: left.n, unpriced, batches }
 }
 

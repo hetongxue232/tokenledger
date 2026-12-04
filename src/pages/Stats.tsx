@@ -7,6 +7,7 @@ import { Tabs } from "@/components/ui/tabs"
 import { MiniBar, PlainTh, SortableTh } from "@/components/ui/sortable-th"
 import { ShareStack, type StackSegment } from "@/components/ShareStack"
 import { UnpricedPanel } from "@/components/UnpricedPanel"
+import { ManualPricePanel } from "@/components/ManualPricePanel"
 import { formatCents, formatInt, setCurrency } from "@/lib/format"
 import {
   cacheRatio,
@@ -124,6 +125,7 @@ export function Stats() {
       )}
 
       <UnpricedPanel data={unpriced} currency={daily?.currency} onRepriced={load} />
+      <ManualPricePanel onChanged={load} />
     </div>
   )
 }

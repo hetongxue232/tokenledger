@@ -7,7 +7,8 @@ import {
   upsertManualPrice,
   validateManualPrice,
 } from "../pricing/manual"
-import { repriceAllUnpriced, repriceModel } from "../pricing/reprice"
+import { repriceAllUnpriced, repriceModel, restoreOfficialPrice } from "../pricing/reprice"
+import { listAudit, recordAudit } from "../pricing/audit"
 
 /**
  * 手工价接口。
@@ -32,19 +33,64 @@ export function pricesRoutes(db: Db) {
     const parsed = validateManualPrice(raw)
     if (!parsed.ok) return c.json({ error: "invalid_price", message: parsed.error }, 400)
 
+    const before = db
+      .prepare("SELECT input, output, cache_read, cache_write FROM manual_prices WHERE model = ?")
+      .get(parsed.value.model) as
+      | { input: number; output: number; cache_read: number; cache_write: number }
+      | undefined
+
     const saved = upsertManualPrice(db, parsed.value)
+
+    recordAudit(db, "manual_set", {
+      model: saved.model,
+      detail: {
+        before: before ?? null,
+        after: {
+          input: parsed.value.input,
+          output: parsed.value.output,
+          cacheRead: parsed.value.cacheRead,
+          cacheWrite: parsed.value.cacheWrite,
+        },
+      },
+    })
+
     const table = loadPriceTable()
     const reprice = repriceModel(db, table, saved.model)
 
     return c.json({ ok: true, price: saved, reprice })
   })
 
-  /** 删掉手工价。已经算好的历史金额不回滚。 */
+  /**
+   * 删掉手工价。已经算好的历史金额不回滚。
+   * 想连金额一起恢复成官方价，用 /manual/:model/restore。
+   */
   r.delete("/manual/:model", (c) => {
     const model = decodeURIComponent(c.req.param("model"))
     const removed = deleteManualPrice(db, model)
     if (!removed) return c.json({ error: "not_found", model }, 404)
+    recordAudit(db, "manual_delete", { model, detail: { reason: "delete_only" } })
     return c.json({ ok: true, model })
+  })
+
+  /**
+   * 恢复官方价。
+   *
+   * 把曾经用手工价算过的记录，改回按官方价格表算，并删掉手工价。
+   * 官方也查不到时会退回未定价，如实反映。
+   */
+  r.post("/manual/:model/restore", (c) => {
+    const model = decodeURIComponent(c.req.param("model"))
+    const table = loadPriceTable()
+    const res = restoreOfficialPrice(db, table, model)
+    deleteManualPrice(db, model)
+    return c.json({ ok: true, ...res, currency: table.currency, priceVersion: table.version })
+  })
+
+  /** 审计日志 */
+  r.get("/audit", (c) => {
+    const model = c.req.query("model") ?? undefined
+    const limit = Number(c.req.query("limit") ?? 50)
+    return c.json({ rows: listAudit(db, { model, limit }) })
   })
 
   /** 全部未定价模型一起重算 */

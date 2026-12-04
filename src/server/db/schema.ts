@@ -90,4 +90,19 @@ function migrate(db: Db): void {
       updated_at   INTEGER NOT NULL
     )
   `)
+
+  // 审计日志：什么时候改了什么价、影响了多少行。
+  // 只增不改，用来回答「这笔钱当时是按哪个价算的」。
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS price_audit (
+      id            INTEGER PRIMARY KEY,
+      at            INTEGER NOT NULL,
+      action        TEXT NOT NULL,
+      model         TEXT,
+      detail        TEXT,
+      rows_affected INTEGER NOT NULL DEFAULT 0
+    )
+  `)
+  db.exec("CREATE INDEX IF NOT EXISTS idx_price_audit_at ON price_audit(at DESC)")
+  db.exec("CREATE INDEX IF NOT EXISTS idx_price_audit_model ON price_audit(model)")
 }

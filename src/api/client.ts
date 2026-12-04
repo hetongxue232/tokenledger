@@ -61,4 +61,21 @@ export const api = {
       "DELETE",
       `/api/prices/manual/${encodeURIComponent(model)}`
     ),
+
+  /** 恢复官方价：把用手工价算过的记录改回官方价，并删掉手工价 */
+  restoreOfficialPrice: (model: string) =>
+    send<{ ok: boolean; model: string; rows: number; newSource: string | null }>(
+      "POST",
+      `/api/prices/manual/${encodeURIComponent(model)}/restore`
+    ),
+
+  listManualPrices: () =>
+    get<{ count: number; rows: Array<{ model: string; input: number; output: number; cache_read: number; cache_write: number; note: string | null; created_at: number; updated_at: number }> }>(
+      "/api/prices/manual"
+    ),
+
+  listPriceAudit: (model?: string) =>
+    get<{ rows: Array<{ id: number; at: number; action: string; model: string | null; detail: string | null; rows_affected: number }> }>(
+      "/api/prices/audit" + (model ? `?model=${encodeURIComponent(model)}` : "")
+    ),
 }
