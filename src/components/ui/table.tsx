@@ -20,7 +20,7 @@ function TableBody({ className, ...props }: React.ComponentProps<"tbody">) {
 function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
   return (
     <tr
-      className={cn("border-b transition-colors hover:bg-white/5 data-[state=selected]:bg-white/5", className)}
+      className={cn("border-b transition-colors hover:bg-surface-hover data-[state=selected]:bg-surface-hover", className)}
       {...props}
     />
   )

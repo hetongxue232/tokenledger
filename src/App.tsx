@@ -24,7 +24,7 @@ export function App() {
               onClick={() => setTab(t.id)}
               className={cn(
                 "h-7 rounded-md px-3 text-xs transition-colors",
-                tab === t.id ? "bg-white/10 text-foreground" : "text-muted-foreground hover:text-foreground"
+                tab === t.id ? "bg-surface-hover text-foreground" : "text-muted-foreground hover:text-foreground"
               )}
             >
               {t.label}

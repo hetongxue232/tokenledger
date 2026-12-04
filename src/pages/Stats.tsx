@@ -421,7 +421,7 @@ function ModelPane({
         <div className="mt-2 flex flex-wrap gap-3.5 text-[10px] text-muted-foreground">
           {groups.map((g) => (
             <span key={g.id} className="inline-flex items-center gap-1">
-              <i className="inline-block size-[7px] rounded-sm bg-white/25" />
+              <i className="inline-block size-[7px] rounded-sm bg-legend" />
               {g.label} {formatCents(g.costCents)}
             </span>
           ))}
@@ -441,7 +441,7 @@ function ModelPane({
                 /* ---------- 分组标题行 ---------- */
                 <TableRow
                   key={`group-${g.id}`}
-                  className="cursor-pointer select-none border-y border-border bg-white/[0.04] hover:bg-white/[0.07]"
+                  className="cursor-pointer select-none border-y border-border bg-surface-elevated hover:bg-surface-hover"
                   onClick={() => onToggleGroup(g.id)}
                   aria-expanded={!isCollapsed}
                 >
@@ -583,7 +583,7 @@ function ModelPane({
                       <TableCell
                         className={
                           "text-right tabular-nums " +
-                          (isCumulativeComplete(r.cum) ? "text-ok" : "text-[#a5b4fc]")
+                          (isCumulativeComplete(r.cum) ? "text-ok" : "text-accent")
                         }
                       >
                         {r.cum.toFixed(1)}%
@@ -608,7 +608,7 @@ function ModelPane({
                     isOpen &&
                       (detail ? (
                         detail.rows.map((d) => (
-                          <TableRow key={`${g.id}-${r.model}-${d.provider}`} className="bg-white/[0.02]">
+                          <TableRow key={`${g.id}-${r.model}-${d.provider}`} className="bg-surface-subtle">
                             <TableCell className="pl-14 text-[11px] text-muted-foreground">
                               └ {d.provider}
                             </TableCell>
@@ -683,7 +683,7 @@ function Stat({
       <span
         className={
           "tabular-nums " +
-          (tone === "warn" ? "text-warn" : tone === "accent" ? "text-[#a5b4fc]" : "")
+          (tone === "warn" ? "text-warn" : tone === "accent" ? "text-accent" : "")
         }
       >
         {value}

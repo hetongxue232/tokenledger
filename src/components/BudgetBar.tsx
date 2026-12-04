@@ -26,7 +26,7 @@ export function BudgetBar({ values, colors, max, marker, showLabels, className }
 
   return (
     <div className={cn("w-full", className)}>
-      <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-white/10">
+      <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-bar-track">
         <div className="flex h-full">
           {values.map((v, i) => (
             <div key={i} className={cn("h-full", colors[i])} style={{ width: `${toPct(v, max)}%` }} />

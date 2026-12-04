@@ -35,7 +35,7 @@ export function Tabs<T extends string>({
           >
             {it.label}
             {it.count !== undefined && (
-              <span className="rounded bg-white/8 px-1.5 py-px text-[10px] text-muted-foreground">
+              <span className="rounded bg-tag px-1.5 py-px text-[10px] text-muted-foreground">
                 {it.count}
               </span>
             )}

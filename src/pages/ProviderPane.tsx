@@ -92,7 +92,7 @@ export function ProviderPane({
                         "rounded px-1.5 py-px text-[9px] " +
                         (r.group === "external"
                           ? "bg-warn/15 text-warn"
-                          : "bg-white/10 text-muted-foreground")
+                          : "bg-tag text-muted-foreground")
                       }
                     >
                       {r.groupLabel}
@@ -110,7 +110,7 @@ export function ProviderPane({
                   <TableCell className="text-right tabular-nums text-muted-foreground">
                     {share.toFixed(1)}%
                   </TableCell>
-                  <TableCell className="text-right tabular-nums text-[#a5b4fc]">
+                  <TableCell className="text-right tabular-nums text-accent">
                     {acc.toFixed(1)}%
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{formatInt(r.requests)}</TableCell>
@@ -122,7 +122,7 @@ export function ProviderPane({
                 isOpen &&
                   (detail ? (
                     detail.rows.map((d) => (
-                      <TableRow key={r.provider + "-" + d.model} className="bg-white/[0.02]">
+                      <TableRow key={r.provider + "-" + d.model} className="bg-surface-subtle">
                         <TableCell className="pl-9 text-[11px] text-muted-foreground">
                           └ {d.model}
                         </TableCell>

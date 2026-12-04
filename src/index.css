@@ -1,23 +1,129 @@
 @import "tailwindcss";
 
-@theme {
-  --color-background: oklch(0.145 0 0);
-  --color-foreground: oklch(0.985 0 0);
-  --color-card: oklch(0.205 0 0);
-  --color-border: oklch(0.269 0 0);
-  --color-muted: oklch(0.269 0 0);
-  --color-muted-foreground: oklch(0.708 0 0);
-  --color-ok: oklch(0.696 0.17 162.48);
-  --color-warn: oklch(0.769 0.188 70.08);
-  --color-fail: oklch(0.637 0.237 25.331);
+/**
+ * 主题跟随系统。
+ *
+ * 浅色和深色两套值都定义在 :root / @media 里，@theme inline 把语义 token
+ * 指向这些变量，所以 bg-card、text-muted-foreground 这类工具类会跟着系统切换，
+ * 组件里不用写任何 dark: 前缀。
+ *
+ * 为什么用 @theme inline 而不是普通 @theme：
+ * 普通 @theme 会把 --color-x 的值固化在 :root，媒体查询里再覆盖要动
+ * Tailwind 自己的变量；inline 则让工具类直接引用 --tl-*，覆盖一处就全变。
+ *
+ * color-scheme 让浏览器原生控件（select、滚动条、输入框）也跟随。
+ */
+
+@theme inline {
+  --color-background: var(--tl-bg);
+  --color-foreground: var(--tl-fg);
+  --color-card: var(--tl-card);
+  --color-border: var(--tl-border);
+  --color-muted: var(--tl-muted);
+  --color-muted-foreground: var(--tl-muted-fg);
+  --color-ok: var(--tl-ok);
+  --color-warn: var(--tl-warn);
+  --color-fail: var(--tl-fail);
+  --color-info: var(--tl-info);
+
+  /* 表面层级：以前用 bg-white/5 这类写法，浅色下会糊成一片 */
+  --color-surface-hover: var(--tl-surface-hover);
+  --color-surface-elevated: var(--tl-surface-elevated);
+  --color-surface-subtle: var(--tl-surface-subtle);
+  --color-tag: var(--tl-tag);
+
+  /* 进度条 */
+  --color-bar-track: var(--tl-bar-track);
+  --color-bar-strong: var(--tl-bar-strong);
+  --color-legend: var(--tl-legend);
+
+  /* 强调色（表格里的累计占比、渐变条） */
+  --color-accent: var(--tl-accent);
+  --color-accent-from: var(--tl-accent-from);
+  --color-accent-to: var(--tl-accent-to);
+
+  /* 浮层 */
+  --color-tooltip: var(--tl-tooltip);
+  --color-ring-strong: var(--tl-ring-strong);
+
   --radius: 0.625rem;
 }
 
-* { border-color: var(--color-border); }
+/* ---------- 浅色（默认，跟随系统浅色） ---------- */
+:root {
+  color-scheme: light dark;
+
+  --tl-bg: oklch(1 0 0);
+  --tl-fg: oklch(0.19 0 0);
+  --tl-card: oklch(0.985 0 0);
+  --tl-border: oklch(0.90 0 0);
+  --tl-muted: oklch(0.96 0 0);
+  --tl-muted-fg: oklch(0.50 0 0);
+
+  --tl-ok: oklch(0.55 0.16 162);
+  --tl-warn: oklch(0.60 0.16 70);
+  --tl-fail: oklch(0.55 0.21 25);
+  --tl-info: oklch(0.50 0.19 258);
+
+  --tl-surface-hover: oklch(0.955 0 0);
+  --tl-surface-elevated: oklch(0.965 0 0);
+  --tl-surface-subtle: oklch(0.975 0 0);
+  --tl-tag: oklch(0.93 0 0);
+
+  --tl-bar-track: oklch(0.915 0 0);
+  --tl-bar-strong: oklch(0.42 0 0);
+  --tl-legend: oklch(0.74 0 0);
+
+  --tl-accent: oklch(0.52 0.18 275);
+  --tl-accent-from: oklch(0.58 0.19 268);
+  --tl-accent-to: oklch(0.55 0.20 292);
+
+  --tl-tooltip: oklch(0.995 0 0);
+  --tl-ring-strong: oklch(0.78 0 0);
+}
+
+/* ---------- 深色（系统切到深色时覆盖） ---------- */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --tl-bg: oklch(0.145 0 0);
+    --tl-fg: oklch(0.985 0 0);
+    --tl-card: oklch(0.205 0 0);
+    --tl-border: oklch(0.269 0 0);
+    --tl-muted: oklch(0.269 0 0);
+    --tl-muted-fg: oklch(0.708 0 0);
+
+    --tl-ok: oklch(0.696 0.17 162.48);
+    --tl-warn: oklch(0.769 0.188 70.08);
+    --tl-fail: oklch(0.637 0.237 25.331);
+    --tl-info: oklch(0.74 0.15 258);
+
+    --tl-surface-hover: oklch(1 0 0 / 5%);
+    --tl-surface-elevated: oklch(1 0 0 / 4%);
+    --tl-surface-subtle: oklch(1 0 0 / 2%);
+    --tl-tag: oklch(1 0 0 / 8%);
+
+    --tl-bar-track: oklch(1 0 0 / 10%);
+    --tl-bar-strong: oklch(0.985 0 0 / 80%);
+    --tl-legend: oklch(1 0 0 / 25%);
+
+    --tl-accent: oklch(0.78 0.10 275);
+    --tl-accent-from: oklch(0.62 0.19 268);
+    --tl-accent-to: oklch(0.60 0.20 292);
+
+    --tl-tooltip: oklch(0.20 0 0);
+    --tl-ring-strong: oklch(1 0 0 / 20%);
+  }
+}
+
+* {
+  border-color: var(--color-border);
+}
 
 body {
   background: var(--color-background);
   color: var(--color-foreground);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   font-feature-settings: "tnum";
+  -webkit-font-smoothing: antialiased;
 }

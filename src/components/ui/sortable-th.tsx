@@ -69,9 +69,9 @@ export function PlainTh({
 export function MiniBar({ ratio, className }: { ratio: number; className?: string }) {
   const w = Math.max(0, Math.min(100, ratio))
   return (
-    <div className={cn("h-1.5 w-full overflow-hidden rounded-full bg-white/10", className)}>
+    <div className={cn("h-1.5 w-full overflow-hidden rounded-full bg-bar-track", className)}>
       <div
-        className="h-full rounded-full bg-gradient-to-r from-[#5b7cfa] to-[#8b6cf0]"
+        className="h-full rounded-full bg-gradient-to-r from-accent-from to-accent-to"
         style={{ width: `${w.toFixed(1)}%` }}
       />
     </div>

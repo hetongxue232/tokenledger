@@ -7,7 +7,7 @@ const styles = {
   fail: "bg-fail/15 text-fail border-fail/30",
   unbilled: "bg-muted text-muted-foreground border-border",
   unpriced: "bg-muted/60 text-muted-foreground border-border/70",
-  pending_bill: "bg-blue-500/15 text-blue-400 border-blue-500/30",
+  pending_bill: "bg-info/15 text-info border-info/30",
 } as const
 
 export function StatusBadge({

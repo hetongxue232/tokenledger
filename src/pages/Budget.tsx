@@ -47,14 +47,14 @@ export function Budget() {
 
         <BudgetBar
           values={[t.meteredCents, t.subscriptionCents]}
-          colors={["bg-white/80", "bg-warn/70"]}
+          colors={["bg-bar-strong", "bg-warn/70"]}
           max={t.limitCents}
           marker={(t.limitCents * t.warnPct) / 100}
         />
 
         <div className="mt-2 flex items-center gap-4 text-[11px] text-muted-foreground">
           <span className="inline-flex items-center gap-1">
-            <span className="size-2 rounded-sm bg-white/80" /> 按量 {formatCents(t.meteredCents)}
+            <span className="size-2 rounded-sm bg-bar-strong" /> 按量 {formatCents(t.meteredCents)}
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="size-2 rounded-sm bg-warn/70" /> 订阅摊销 {formatCents(t.subscriptionCents)}
@@ -120,7 +120,7 @@ function ScopeRow({ s }: { s: BudgetScope }) {
       </div>
       <BudgetBar
         values={[s.meteredCents, s.subscriptionCents]}
-        colors={["bg-white/80", "bg-warn/70"]}
+        colors={["bg-bar-strong", "bg-warn/70"]}
         max={s.limitCents}
         marker={(s.limitCents * s.warnPct) / 100}
       />

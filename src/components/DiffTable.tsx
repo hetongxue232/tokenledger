@@ -184,7 +184,7 @@ export function DiffTable({ rows }: { rows: ReconRow[] }) {
             </TableRow>
             {row.getIsExpanded() && (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={columns.length} className="bg-white/[0.02]">
+                <TableCell colSpan={columns.length} className="bg-surface-subtle">
                   <div className="flex flex-col gap-1.5 py-1 text-xs">
                     <div className="text-muted-foreground">
                       请求数 <span className="tabular-nums text-foreground">{row.original.requestCount}</span>

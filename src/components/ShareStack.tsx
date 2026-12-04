@@ -48,7 +48,7 @@ export function ShareStack({ segments }: { segments: StackSegment[] }) {
 
       {active && hover && (
         <div
-          className="pointer-events-none absolute z-50 whitespace-nowrap rounded-md border border-border bg-[#1c1c21] px-2.5 py-1.5 text-[11px] leading-relaxed shadow-xl"
+          className="pointer-events-none absolute z-50 whitespace-nowrap rounded-md border border-border bg-tooltip px-2.5 py-1.5 text-[11px] leading-relaxed shadow-xl"
           style={{
             left: hover.x + 12,
             top: hover.y + 18,
