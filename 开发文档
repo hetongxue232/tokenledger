@@ -1,3 +1,347 @@
-还在开发完整版
-忘记了加上系统主题跟随现在补上时间2026-12-5-01：50
+TokenLedger 开发文档
+最后更新：2026-12-05
 
+================================================================================
+一、项目现状
+================================================================================
+
+一个本地单机工具，读本机 LLM 工具的使用日志，算清每天每个模型花了多少钱。
+不联网、不上传、不登录。单用户，无多租户、无权限、无计费。
+
+【已完成】
+
+数据采集
+  ✅ DSH 日志解析（多帧 zstd、容忍截断尾巴、只取每会话最新代数）
+  ✅ 去重（sessionId + seq）
+  ✅ 增量扫描（按 mtime + size 判断文件是否变化）
+  ✅ 本地日期换算（不用 toISOString，见四-3）
+
+计价
+  ✅ 成本入库定值（cost_cents 只算一次，历史不随价格表变）
+  ✅ 价格表本地 JSON 配置，人民币计价，汇率可配
+  ✅ 多档匹配：精确 > 别名 > 归一化 > 手工 > 中位 > 兜底
+  ✅ 缓存价缺失时回退到输入价，并打标记
+  ✅ 同 provider 中位价兜底（样本 < 3 不硬凑）
+  ✅ 未定价不写 0，单独计数
+  ✅ 手工录价（数据库表，界面可录，录完立刻重算）
+  ✅ 恢复官方价（把手工价算过的行改回官方价）
+  ✅ 价格审计日志（只增不改）
+  ✅ DeepSeek 峰谷分时定价（含 2026 年法定节假日表、调休上班日）
+  ✅ 按峰谷显式重算历史（方案 C，用户点了才动）
+
+统计与页面
+  ✅ 统计页：按天 / 按模型 / 按服务商三个视图
+  ✅ 按模型分「官方模型 / 外部接入」两组，各组独立算占比与累计
+  ✅ 分组可折叠，折叠状态跨 tab 保留
+  ✅ 组内独立排序，排序后累计重新计算
+  ✅ 模型 ↔ 服务商双向下钻
+  ✅ 筛选（模型精确 + 服务商模糊），走 SQL WHERE，合计同步重算
+  ✅ 未定价模型面板（可按模型录价）
+  ✅ 手工价面板（可恢复官方价，显示最近审计）
+  ✅ 对账页：日 × 模型差异表
+  ✅ 预算页：总预算 + 按服务商 + 按项目
+  ✅ 时间窗口口径可切换（日历月 / 滚动 7/30/90 天），预算页与统计页共用
+  ✅ 主题跟随系统浅色/深色
+
+工程
+  ✅ 134 个单元测试
+  ✅ 覆盖率工具（@vitest/coverage-v8）
+  ✅ 配置脱敏守卫（防止私有网关名进版本库）
+
+【未完成】
+
+  ⬜ 厂商账单对账（账单源未接，对账页「厂商账单」「差额」两列为空）
+  ⬜ Claude Code 日志解析（留了位置，未实现）
+  ⬜ Codex CLI 日志解析（留了位置，未实现）
+  ⬜ 批次价（Batch API 折扣）
+  ⬜ 口径切换：当时价 vs 当前价双视图
+  ⬜ 标记忽略（确认不计费的模型）
+  ⬜ Windows / Linux 实机验证（逻辑层已验证，见四-4）
+
+
+================================================================================
+二、架构
+================================================================================
+
+数据流：
+
+  DSH 日志文件（zstd 压缩的 jsonl）
+      ↓  ingest/dsh.ts        解析成 DshUsage 记录
+      ↓  ingest/run.ts        算成本 → 写 requests 表
+      ↓  pricing/*            cost_cents 在这一步定值，之后永不重算
+  SQLite（requests / manual_prices / price_audit / file_cursor）
+      ↓  api/*               按维度聚合，只 SUM 不重算
+  HTTP JSON
+      ↓  api/client.ts       前端唯一数据入口
+  React 页面
+
+关键点：**成本在入库那一刻定值**。价格表怎么改都不动历史，
+这样账本才是稳的，才谈得上对账。
+
+目录职责：
+
+  src/server/
+    index.ts              启动入口，挂载 5 个路由模块 + /api/health
+    config.ts             读环境变量，解析 DSH_HOME / TL_DB / PORT / HOST
+    window-config.ts      时间窗口口径配置读写
+    db/schema.ts          建表 + 迁移（ALTER TABLE 加列，从不 DROP）
+    ingest/
+      zstd.ts             流式解压，容忍 UnexpectedEof（尾巴被截断）
+      dsh.ts              DSH 日志解析：路由继承、代数选择、end-seed 清理
+      run.ts              批量入库 + 算成本 + 文件游标
+    pricing/
+      table.ts            价格表加载、解析、匹配链（含峰谷、手工价注入）
+      cost.ts             单个请求计价，产出 cents + kind + flags
+      periods.ts          DeepSeek 峰谷判定 + 节假日表
+      manual.ts           手工价 CRUD（数据库表）
+      peers.ts            provider → 模型索引（供中位价使用）
+      backfill.ts         回填未定价行（只碰 cost_source IS NULL）
+      reprice.ts          单模型重算 / 全额重算 / 按峰谷重算 / 恢复官方价
+      audit.ts            价格审计日志
+    budget/config.ts      预算配置加载
+    stats/groups.ts       官方/外部分组分类
+    api/
+      recon.ts            对账
+      budget.ts           预算
+      stats.ts            统计聚合
+      prices.ts           手工价 + 审计 + 重算
+      settings.ts         时间窗口口径
+
+  src/
+    api/client.ts         前端 HTTP 客户端
+    lib/window.ts         时间窗口计算（前后端共用）
+    lib/stats.ts          纯计算：排序、累计、分组
+    lib/format.ts         金额/百分比/整数格式化
+    pages/                Stats / Recon / Budget / ProviderPane
+    components/           表格、进度条、面板、筛选栏
+    index.css             主题 token（跟随系统浅色/深色）
+
+
+================================================================================
+三、数据库表
+================================================================================
+
+requests           主表，一行一个请求
+  id / source / dedupe_key / session_id / seq
+  ts                 epoch 毫秒
+  day                本地日期 YYYY-MM-DD（不是 UTC）
+  provider / model
+  input_tokens / output_tokens / cache_read / cache_write / total_tokens
+  project_path / ts_source / ingested_at
+  cost_cents         金额（分）。NULL = 未定价，不是 0
+  cost_source        exact / alias / normalized / manual / median / fallback / none
+  price_version      算的时候用的价格表版本（sha256 前 12 位）
+  cost_flags         逗号分隔：cache_price_assumed / cache_write_assumed /
+                     median_price / peak / offpeak
+  UNIQUE(source, dedupe_key)  ← 去重靠这个
+
+file_cursor        扫到哪个文件了
+  path / mtime / size / rows_read / updated_at
+
+manual_prices      手工录的价（不是官方价）
+  model / input / output / cache_read / cache_write
+  note / created_at / updated_at
+
+price_audit        价格审计，只增不改
+  id / at / action / model / detail(JSON) / rows_affected
+  action: manual_set | manual_delete | reprice | backfill | period_reprice
+
+迁移策略：改表结构只用 ALTER TABLE ADD COLUMN，从不 DROP。
+新表用 CREATE TABLE IF NOT EXISTS。已发布的数据不能因为升级而丢。
+
+
+================================================================================
+四、关键设计决策
+================================================================================
+
+1. 为什么成本入库定值，不每次重算
+   价格表会变（厂商调价、补录手工价）。如果每次都按当前价格表重算，
+   历史金额就会漂移，昨天的账今天看是另一个数。那没法对账，也没法回答
+   「上个月到底花了多少」。
+   所以：入库算一次，存 cost_cents，之后只 SUM。
+   要改历史必须显式调 reprice 接口，并写审计。
+
+2. 为什么未定价不写 0
+   写 0 会让总账悄悄少算。少算比报错危险——报错你会去看，少了你不一定发现。
+   所以 cost_cents 保持 NULL，单独计数，页面上有「未定价」列和面板。
+
+3. 为什么所有日期都用本地时区
+   toISOString() 返回 UTC。北京时间（UTC+8）凌晨 0-8 点，UTC 还停在前一天，
+   「今天」会被算成昨天；西半球时区（UTC-5）晚上会算成明天。
+   统一在 src/lib/window.ts 用 getFullYear / getMonth / getDate。
+   也不用 new Date("2026-12-05")——纯日期字符串按 ISO 规范当 UTC 零点解析。
+
+4. 跨平台
+   getFullYear / getMonth / getDate 是 ECMAScript 规范行为，
+   Node 在 Windows / Linux / macOS 用同一套实现和同一份 IANA 时区库。
+   已用 4 个时区的子进程实测（window.test.ts），并与操作系统 date 命令比对，
+   6 个时区全部一致。未在 Windows / Linux 实机跑过。
+
+5. 为什么手工价存数据库，不写 config/prices.json
+   - 配置文件是人工维护的，程序改写会冲掉注释和字段顺序
+   - 写文件不是原子的，并发点击或中途崩溃会坏文件，没有事务回滚
+   - 改完要重启或调 reload，而录价是交互动作，点完就该看到结果
+   - 官方价和手工价优先级不同，混在一张表里分不出哪个是哪个
+
+6. 计价优先级
+   官方价（prices.json）> 手工价（manual_prices）> 中位价（同 provider，样本≥3）
+   > 兜底价 > 未定价
+   官方有价时即使录了手工价也用官方——官方是权威的，
+   录手工价通常是因为当时没有官方价。
+
+7. 为什么时段规则写死在代码里
+   只有 DeepSeek 一家有峰谷定价（其余厂商的 Batch/Flex/Priority 是服务层级，
+   不是时间；智谱的闲峰五折是订阅积分扣减率，不是 token 单价）。
+   一家的话写死比配置化省事，也少一层配错的可能。
+   代价：DeepSeek 改时段规则时要改代码。
+
+8. 为什么节假日表要手工维护
+   中国法定节假日每年由国务院公告确定（一般 11 月发下一年安排），
+   没有可靠的程序化来源。表在 src/server/pricing/periods.ts，
+   每年更新 HOLIDAYS 和 MAKEUP_WORKDAYS 两个数组。
+   漏更新时误差方向是「把谷价按峰价算」——偏高，符合宁高勿低原则。
+
+9. 为什么峰谷重算做成显式动作（方案 C）
+   峰谷维度是后补的，历史记录都按单一价算过。这不是「价格表更新」，
+   是「当时少了个维度」，属于纠正。纠正会改历史金额，所以：
+   - 只在用户显式点按钮时执行
+   - 全程写审计，记录改动前后总额和峰/谷各多少行
+
+
+================================================================================
+五、接口清单
+================================================================================
+
+GET  /api/health                      健康检查
+
+对账  /api/recon
+  GET  /                           ?from&to&vendor      日 × 模型差异表
+  POST /reload-prices                                   重载价格表
+  POST /backfill                                        回填未定价行
+
+预算  /api/budget
+  GET  /                                                总预算 + 按服务商 + 按项目
+  POST /reload-config                                   重载预算配置
+
+统计  /api/stats
+  GET  /daily              ?from&to                     按天聚合
+  GET  /by-model           ?from&to&model&provider&providerExact
+                                                        按模型聚合（筛选走 SQL）
+  GET  /by-provider        ?from&to&model&provider      按服务商聚合
+  GET  /model-detail       ?from&to&model               某模型按服务商拆开
+  GET  /unpriced           ?from&to                     未定价模型清单
+
+价格  /api/prices
+  GET    /manual                                        列出手工价
+  POST   /manual                                        录入并立刻重算
+  DELETE /manual/:model                                 删除手工价（不回滚历史）
+  POST   /manual/:model/restore                         恢复官方价
+  GET    /audit            ?model&limit                 审计日志
+  POST   /reprice-period   {models?}                    按峰谷重算历史（显式）
+  POST   /reprice                                       全部未定价重算
+
+设置  /api/settings
+  GET  /window                                          当前口径 + 可选值
+  POST /window             {mode}                       切换口径
+
+provider 参数说明：
+  provider       LIKE 匹配（写 gw 命中 gw、gw-global、x-gw）
+  providerExact  精确匹配，下钻用（否则明细合计和表头对不上）
+
+
+================================================================================
+六、配置
+================================================================================
+
+config/prices.json            价格表（真实文件 gitignore，只提交 .example）
+config/budget.json            预算（同上）
+config/groups.json            官方/外部分组（同上）
+config/window.json            时间窗口口径（同上）
+
+环境变量：
+  DSH_HOME     日志位置，逗号分隔可传多个（默认 ~/.dsh）
+  TL_DB        数据库路径（默认 data/tokenledger.db）
+  TL_PRICES    价格表路径
+  TL_BUDGET    预算路径
+  TL_GROUPS    分组配置路径
+  TL_WINDOW    窗口配置路径
+  PORT         后端端口（默认 8787）
+  HOST         监听地址（默认 127.0.0.1）
+
+配置优先级：环境变量 > config/*.json > config/*.example.json
+
+
+================================================================================
+七、开发约定
+================================================================================
+
+1. 钱一律用「分」存
+   字段名带 Cents，整数。不要传浮点美元/人民币，避免精度问题。
+   格式化只在 src/lib/format.ts 里做。
+
+2. 前端只通过 HTTP 拿数据
+   不直接读 SQLite。这样以后换存储或加桌面壳都不用改页面。
+
+3. 日期一律本地时区
+   用 src/lib/window.ts 的 localDateString 和 computeWindow。
+   不要 toISOString()，不要 new Date("YYYY-MM-DD") 做日期运算。
+
+4. 新增模型怎么配价
+   往 config/prices.json 的「模型」里加一条，单位是「每百万 token 多少钱」。
+   分时定价的写成 { "峰谷": { "峰": {...}, "谷": {...} }, "时段": "deepseek-cn" }。
+   缓存写价格 DSH/DeepSeek 不收就留空，程序会按输入价顶替并打标记。
+
+5. 改完配置怎么生效
+   重启后端，或调对应的 reload 接口。录价不用重启（自动重算）。
+
+6. 测试
+   npm test              跑全部
+   npm test -- --coverage 看覆盖率
+   纯逻辑（window / stats / pricing / periods）必须带测试。
+   前端组件目前靠手工浏览器验证。
+
+7. 配置脱敏
+   config/*.json 里不能出现真实网关名。config-sanitize.test.ts 用白名单守着，
+   示例文件里出现名单外的名字会失败。
+
+
+================================================================================
+八、已知限制与待办
+================================================================================
+
+限制（不是 bug，是当前设计边界）：
+  - 只有 DeepSeek 有峰谷价；其余厂商单一价
+  - 节假日表只覆盖 2026 年，每年要手工更新
+  - 中位价兜底需要同 provider 至少 3 个已定价模型，否则不估
+  - 未在 Windows / Linux 实机验证（逻辑层有 4 时区测试）
+  - 前端组件无单元测试，靠手工验证
+
+待办（按优先级）：
+  P1  厂商账单对账（账单源接入）
+  P1  Claude Code / Codex 日志解析
+  P2  标记忽略（不计费的模型，区别于录 0 元）
+  P3  批次价（Batch API 折扣）
+  P4  口径切换：当时价 vs 当前价双视图
+
+
+================================================================================
+九、怎么跑
+================================================================================
+
+开发：
+  npm install
+  npm run dev:all       前端 5173 + 后端 8787
+  npm run dev           只前端
+  npm run dev:api       只后端
+
+测试：
+  npm test
+  npm test -- --coverage
+
+构建：
+  npm run build
+  npm run preview
+
+技术栈：React 19、Vite 6、Tailwind 4、TypeScript 5.7、Hono、
+node:sqlite（Node 内置）、node:zlib（zstd，Node 内置）、vitest 5。
+数据库和压缩都是 Node 自带的，没有原生依赖要编译。
