@@ -12,7 +12,7 @@ import type { Db } from "../db/schema"
  * 只增不改。用来回答「这条记录的金额是哪来的」。
  */
 
-export type AuditAction = "manual_set" | "manual_delete" | "reprice" | "backfill"
+export type AuditAction = "manual_set" | "manual_delete" | "reprice" | "backfill" | "period_reprice"
 
 export interface AuditEntry {
   id: number

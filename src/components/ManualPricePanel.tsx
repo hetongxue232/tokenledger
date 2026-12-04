@@ -27,6 +27,7 @@ const ACTION_LABEL: Record<string, string> = {
   manual_delete: "删除手工价",
   reprice: "重算",
   backfill: "回填",
+  period_reprice: "按峰谷重算",
 }
 
 /**
@@ -143,6 +144,8 @@ export function ManualPricePanel({ onChanged }: { onChanged: () => void }) {
             </Table>
           )}
 
+          <PeriodRepriceButton onDone={load} />
+
           {audit.length > 0 && (
             <div className="border-t border-border/60 px-4 py-2.5">
               <div className="mb-1.5 text-[10px] text-muted-foreground">最近操作</div>
@@ -162,6 +165,44 @@ export function ManualPricePanel({ onChanged }: { onChanged: () => void }) {
           )}
         </div>
       )}
+    </div>
+  )
+}
+/** 峰谷重算：只在价格表有分时定价的模型时才值得点 */
+function PeriodRepriceButton({ onDone }: { onDone: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<string | null>(null)
+
+  const run = async () => {
+    setBusy(true)
+    setMsg(null)
+    try {
+      const r = await api.repriceByPeriod()
+      const before = (r.beforeCents / 100).toFixed(2)
+      const after = (r.afterCents / 100).toFixed(2)
+      const peakRows = r.results.reduce((s, x) => s + x.peakRows, 0)
+      const offRows = r.results.reduce((s, x) => s + x.offpeakRows, 0)
+      setMsg("已按峰谷重算：" + before + " → " + after + " 元，峰 " + peakRows + " 条 / 谷 " + offRows + " 条")
+      onDone()
+    } catch (e) {
+      setMsg("重算失败：" + String((e as Error).message ?? e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="flex items-center gap-2 border-t border-border/60 px-4 py-2">
+      <button
+        disabled={busy}
+        onClick={run}
+        className="rounded border border-border px-2 py-0.5 text-[11px] text-muted-foreground hover:border-primary/50 hover:text-foreground disabled:opacity-40"
+      >
+        {busy ? "重算中…" : "按峰谷重算历史"}
+      </button>
+      <span className="text-[10px] text-muted-foreground">
+        {msg ?? "DeepSeek 分时价：工作日 9-12、14-18 高峰，其余半价。点了才改历史金额。"}
+      </span>
     </div>
   )
 }

@@ -70,7 +70,8 @@ export function ingestRows(
             },
             r.provider,
             peers?.get(r.provider ?? "") ?? null,
-            manual
+            manual,
+            r.ts
           )
         : null
 

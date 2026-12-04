@@ -30,6 +30,7 @@ function price(input: number, output: number): ModelPrice {
 function table(models: Record<string, ModelPrice>): PriceTable {
   return {
     models: new Map(Object.entries(models)),
+    periodModels: new Map(),
     aliases: new Map(),
     fallback: null,
     currency: "CNY",

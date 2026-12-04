@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { periodOf } from "./periods"
 import { readFileSync, existsSync } from "node:fs"
 import { join, resolve } from "node:path"
 
@@ -28,8 +29,21 @@ export interface ModelPrice {
   hasCacheWrite: boolean
 }
 
+/**
+ * 分时定价：同一个模型按时间段不同价。
+ * 目前只有 DeepSeek 用得上（工作日 9-12 / 14-18 高峰，其余半价）。
+ */
+export interface PeriodPricing {
+  /** 引用哪个时段规则，对应 periods.ts 里的 PERIOD_RULES */
+  ruleId: string
+  peak: ModelPrice
+  offpeak: ModelPrice
+}
+
 export interface PriceTable {
   models: Map<string, ModelPrice>
+  /** 分时定价的模型。不在这个表里的按单一价算。 */
+  periodModels: Map<string, PeriodPricing>
   aliases: Map<string, string>
   /** 查不到模型时用的兜底价；null 表示宁可留空也不瞎猜 */
   fallback: ModelPrice | null
@@ -56,6 +70,11 @@ interface RawModel {
   cacheRead?: number
   cacheWrite?: number
   currency?: string
+  /** 分时定价：{ 峰: {...}, 谷: {...} } */
+  峰谷?: { 峰?: RawModel; 谷?: RawModel; peak?: RawModel; offpeak?: RawModel }
+  /** 引用哪个时段规则 */
+  时段?: string
+  period?: string
 }
 
 const num = (v: unknown): number => {
@@ -100,6 +119,7 @@ export function loadPriceTable(path?: string): PriceTable {
 
   const empty: PriceTable = {
     models: new Map(),
+    periodModels: new Map(),
     aliases: new Map(),
     fallback: null,
     currency: "CNY",
@@ -140,10 +160,36 @@ export function loadPriceTable(path?: string): PriceTable {
   const defaultCurrency = String(json.默认币种 ?? json.defaultCurrency ?? "CNY").toUpperCase()
 
   const models = new Map<string, ModelPrice>()
+  const periodModels = new Map<string, PeriodPricing>()
+
   for (const [name, raw] of Object.entries(json.模型 ?? json.models ?? {})) {
     if (!raw || typeof raw !== "object") continue
     const entry = raw as RawModel
-    // 没写币种的模型，按默认币种处理
+
+    // 分时定价的模型：解析峰谷两档
+    const split = entry.峰谷 ?? null
+    if (split) {
+      const ruleId = String(entry.时段 ?? entry.period ?? "")
+      if (!ruleId) {
+        warnings.push("模型 " + name + " 配了峰谷价但没写时段规则，已跳过")
+        continue
+      }
+      const peakRaw = split.峰 ?? split.peak
+      const offRaw = split.谷 ?? split.offpeak
+      if (!peakRaw || !offRaw) {
+        warnings.push("模型 " + name + " 的峰谷价缺了峰或谷，已跳过")
+        continue
+      }
+      const curr = entry.币种 ?? entry.currency ?? defaultCurrency
+      const peak = toPrice({ ...peakRaw, currency: curr }, rateOf, warnings, name + "(峰)")
+      const offpeak = toPrice({ ...offRaw, currency: curr }, rateOf, warnings, name + "(谷)")
+      if (!peak || !offpeak) continue
+      periodModels.set(name, { ruleId, peak, offpeak })
+      // 单一价表里放峰价，保证不知道时段时也有个值可退
+      models.set(name, peak)
+      continue
+    }
+
     const p = toPrice({ ...entry, currency: entry.币种 ?? entry.currency ?? defaultCurrency }, rateOf, warnings, name)
     if (p) models.set(name, p)
   }
@@ -163,6 +209,7 @@ export function loadPriceTable(path?: string): PriceTable {
 
   return {
     models,
+    periodModels,
     aliases,
     fallback,
     currency,
@@ -192,6 +239,8 @@ export interface PriceMatch {
   kind: MatchKind
   /** 命中的是哪个键，方便排查 */
   matchedKey?: string
+  /** 分时定价时，这一笔落在哪个时段。单一价模型为 undefined */
+  period?: "peak" | "offpeak"
 }
 
 /** 去掉末尾的日期、版本号、-latest 之类，用来做模糊匹配 */
@@ -213,8 +262,21 @@ export function lookupPrice(
   model: string,
   providerHint: string | null = null,
   peers: string[] | null = null,
-  manual: Map<string, ModelPrice> | null = null
+  manual: Map<string, ModelPrice> | null = null,
+  ts: number | null = null
 ): PriceMatch {
+  // 分时定价的模型：精确命中后还要按记录时间选峰/谷那一档
+  const period = table.periodModels.get(model)
+  if (period) {
+    const which = periodOf(period.ruleId, ts)
+    return {
+      price: which === "peak" ? period.peak : period.offpeak,
+      kind: "exact",
+      matchedKey: model,
+      period: which,
+    }
+  }
+
   const exact = table.models.get(model)
   if (exact) return { price: exact, kind: "exact", matchedKey: model }
 

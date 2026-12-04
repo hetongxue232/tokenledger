@@ -30,6 +30,7 @@ interface PendingRow {
   id: number
   model: string
   provider: string | null
+  ts: number
   input_tokens: number
   output_tokens: number
   cache_read: number
@@ -49,7 +50,7 @@ export function backfillCosts(
   // 算过但没定价的行 cost_source 是 'none'，不会被反复挑出来，
   // 否则那几行会让循环永远转不完。
   const select = db.prepare(
-    `SELECT id, model, provider, input_tokens, output_tokens, cache_read, cache_write
+    `SELECT id, model, provider, ts, input_tokens, output_tokens, cache_read, cache_write
      FROM requests WHERE cost_cents IS NULL AND cost_source IS NULL LIMIT ?`
   )
   const update = db.prepare(
@@ -89,7 +90,8 @@ export function backfillCosts(
           },
           r.provider,
           peers.get(r.provider ?? "") ?? null,
-          manual
+          manual,
+          r.ts
         )
 
         if (cost.cents === null) {

@@ -22,12 +22,13 @@ export interface RepriceResult {
 export function repriceModel(db: Db, table: PriceTable, model: string): RepriceResult {
   const rows = db
     .prepare(
-      `SELECT id, provider, input_tokens, output_tokens, cache_read, cache_write
+      `SELECT id, provider, ts, input_tokens, output_tokens, cache_read, cache_write
        FROM requests WHERE model = ? AND cost_cents IS NULL`
     )
     .all(model) as unknown as Array<{
     id: number
     provider: string | null
+    ts: number
     input_tokens: number
     output_tokens: number
     cache_read: number
@@ -59,7 +60,8 @@ export function repriceModel(db: Db, table: PriceTable, model: string): RepriceR
         },
         r.provider,
         peers.get(r.provider ?? "") ?? null,
-        manual
+        manual,
+        r.ts
       )
 
       if (cost.cents === null) {
@@ -106,12 +108,13 @@ export function restoreOfficialPrice(
 ): { model: string; rows: number; newSource: string | null } {
   const rows = db
     .prepare(
-      `SELECT id, provider, input_tokens, output_tokens, cache_read, cache_write
+      `SELECT id, provider, ts, input_tokens, output_tokens, cache_read, cache_write
        FROM requests WHERE model = ? AND cost_source = 'manual'`
     )
     .all(model) as unknown as Array<{
     id: number
     provider: string | null
+    ts: number
     input_tokens: number
     output_tokens: number
     cache_read: number
@@ -140,7 +143,8 @@ export function restoreOfficialPrice(
         },
         r.provider,
         peers.get(r.provider ?? "") ?? null,
-        null
+        null,
+        r.ts
       )
 
       update.run(
@@ -175,4 +179,114 @@ export function repriceAllUnpriced(db: Db, table: PriceTable): RepriceResult[] {
     .all() as Array<{ model: string }>
 
   return models.map((m) => repriceModel(db, table, m.model))
+}
+/**
+ * 按峰谷重算（方案 C：显式动作，用户点了才动）。
+ *
+ * 场景：以前价格表只有一个价，DeepSeek 的峰谷维度是后补的，
+ * 历史记录全按单一价算过。这不是「价格表更新」，是「当时少了个维度」，
+ * 属于纠正。但纠正会改历史金额，所以：
+ *
+ * - 只在用户显式调用时执行
+ * - 只动已经算过钱的行（cost_cents 非空）
+ * - 全程记审计，记录改动前后的总额
+ */
+export interface PeriodRepriceResult {
+  model: string
+  rows: number
+  beforeCents: number
+  afterCents: number
+  peakRows: number
+  offpeakRows: number
+}
+
+export function repriceByPeriod(
+  db: Db,
+  table: PriceTable,
+  opts: { models?: string[] } = {}
+): PeriodRepriceResult[] {
+  const periodModels = [...table.periodModels.keys()]
+  const targets = opts.models ? periodModels.filter((m) => opts.models!.includes(m)) : periodModels
+
+  const manual = loadManualPrices(db)
+  const peers = buildProviderPeers(db)
+  const update = db.prepare(
+    "UPDATE requests SET cost_cents=?, cost_source=?, price_version=?, cost_flags=? WHERE id=?"
+  )
+  const results: PeriodRepriceResult[] = []
+
+  for (const model of targets) {
+    const rows = db
+      .prepare(
+        `SELECT id, provider, ts, input_tokens, output_tokens, cache_read, cache_write, cost_cents
+         FROM requests WHERE model = ? AND cost_cents IS NOT NULL`
+      )
+      .all(model) as unknown as Array<{
+      id: number
+      provider: string | null
+      ts: number
+      input_tokens: number
+      output_tokens: number
+      cache_read: number
+      cache_write: number
+      cost_cents: number
+    }>
+
+    if (rows.length === 0) {
+      results.push({ model, rows: 0, beforeCents: 0, afterCents: 0, peakRows: 0, offpeakRows: 0 })
+      continue
+    }
+
+    let before = 0
+    let after = 0
+    let peakRows = 0
+    let offpeakRows = 0
+
+    db.exec("BEGIN")
+    try {
+      for (const r of rows) {
+        before += r.cost_cents
+        const cost = computeCost(
+          table,
+          model,
+          {
+            input: r.input_tokens,
+            output: r.output_tokens,
+            cacheRead: r.cache_read,
+            cacheWrite: r.cache_write,
+          },
+          r.provider,
+          peers.get(r.provider ?? "") ?? null,
+          manual,
+          r.ts
+        )
+        const cents = cost.cents ?? r.cost_cents
+        after += cents
+        if (cost.period === "peak") peakRows++
+        else if (cost.period === "offpeak") offpeakRows++
+
+        update.run(
+          cents,
+          cost.cents === null ? "none" : cost.kind,
+          table.version,
+          cost.flags.length ? cost.flags.join(",") : null,
+          r.id
+        )
+      }
+      db.exec("COMMIT")
+    } catch (e) {
+      db.exec("ROLLBACK")
+      throw e
+    }
+
+    recordAudit(db, "period_reprice", {
+      model,
+      detail: { beforeCents: before, afterCents: after, peakRows, offpeakRows },
+      rowsAffected: rows.length,
+    })
+
+    results.push({ model, rows: rows.length, beforeCents: before, afterCents: after, peakRows, offpeakRows })
+  }
+
+  return results
 }

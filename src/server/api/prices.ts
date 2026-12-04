@@ -7,7 +7,7 @@ import {
   upsertManualPrice,
   validateManualPrice,
 } from "../pricing/manual"
-import { repriceAllUnpriced, repriceModel, restoreOfficialPrice } from "../pricing/reprice"
+import { repriceAllUnpriced, repriceByPeriod, repriceModel, restoreOfficialPrice } from "../pricing/reprice"
 import { listAudit, recordAudit } from "../pricing/audit"
 
 /**
@@ -91,6 +91,34 @@ export function pricesRoutes(db: Db) {
     const model = c.req.query("model") ?? undefined
     const limit = Number(c.req.query("limit") ?? 50)
     return c.json({ rows: listAudit(db, { model, limit }) })
+  })
+
+  /**
+   * 按峰谷重算历史（显式动作）。
+   * 只有价格表里配了峰谷价的模型会被处理。会改已算过的金额，必须用户主动点。
+   */
+  r.post("/reprice-period", async (c) => {
+    const body = await c.req.json().catch(() => ({}))
+    const models = Array.isArray(body?.models) ? body.models.filter((m: unknown) => typeof m === "string") : undefined
+    const table = loadPriceTable()
+
+    if (table.periodModels.size === 0) {
+      return c.json({ ok: false, error: "no_period_models", message: "价格表里没有配峰谷价的模型" }, 400)
+    }
+
+    const results = repriceByPeriod(db, table, { models })
+    const before = results.reduce((s, x) => s + x.beforeCents, 0)
+    const after = results.reduce((s, x) => s + x.afterCents, 0)
+
+    return c.json({
+      ok: true,
+      currency: table.currency,
+      priceVersion: table.version,
+      beforeCents: before,
+      afterCents: after,
+      diffCents: after - before,
+      results,
+    })
   })
 
   /** 全部未定价模型一起重算 */

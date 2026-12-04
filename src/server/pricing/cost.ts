@@ -16,7 +16,12 @@ export interface TokenCounts {
 }
 
 /** 计价过程中值得记下来的异常，方便以后排查「为什么这个数是这个」 */
-export type CostFlag = "cache_price_assumed" | "cache_write_assumed" | "median_price"
+export type CostFlag =
+  | "cache_price_assumed"
+  | "cache_write_assumed"
+  | "median_price"
+  | "peak"
+  | "offpeak"
 
 export interface CostResult {
   /** 金额（分）。null = 没定价，不是 0 */
@@ -27,6 +32,8 @@ export interface CostResult {
   matchedKey?: string
   /** 这一笔算得干不干净 */
   flags: CostFlag[]
+  /** 分时定价时落在哪个时段；单一价模型为 undefined */
+  period?: "peak" | "offpeak"
 }
 
 /**
@@ -41,9 +48,10 @@ export function computeCost(
   tokens: TokenCounts,
   provider: string | null = null,
   peers: string[] | null = null,
-  manual: Map<string, ModelPrice> | null = null
+  manual: Map<string, ModelPrice> | null = null,
+  ts: number | null = null
 ): CostResult {
-  const match = lookupPrice(table, model, provider, peers, manual)
+  const match = lookupPrice(table, model, provider, peers, manual, ts)
   if (!match.price) {
     return { cents: null, kind: "none", flags: [] }
   }
@@ -66,6 +74,8 @@ export function computeCost(
   }
 
   if (match.kind === "median") flags.push("median_price")
+  // 分时定价：把时段记进 flags，方便事后按 SQL 查「多少按谷价算的」
+  if (match.period) flags.push(match.period)
 
   const amount =
     (tokens.input * p.input +
@@ -80,6 +90,7 @@ export function computeCost(
     kind: match.kind,
     matchedKey: match.matchedKey,
     flags,
+    period: match.period,
   }
 }
 
@@ -96,9 +107,10 @@ export function priceRow(
   tokens: TokenCounts,
   provider: string | null = null,
   peers: string[] | null = null,
-  manual: Map<string, ModelPrice> | null = null
+  manual: Map<string, ModelPrice> | null = null,
+  ts: number | null = null
 ): PricedRow {
-  const r = computeCost(table, model, tokens, provider, peers, manual)
+  const r = computeCost(table, model, tokens, provider, peers, manual, ts)
   return {
     model,
     ...tokens,

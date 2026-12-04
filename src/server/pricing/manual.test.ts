@@ -31,6 +31,7 @@ function price(input: number): ModelPrice {
 function tableOf(models: Record<string, ModelPrice>): PriceTable {
   return {
     models: new Map(Object.entries(models)),
+    periodModels: new Map(),
     aliases: new Map(),
     fallback: null,
     currency: "CNY",

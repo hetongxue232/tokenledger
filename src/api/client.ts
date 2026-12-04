@@ -69,6 +69,16 @@ export const api = {
       `/api/prices/manual/${encodeURIComponent(model)}/restore`
     ),
 
+  /** 按峰谷重算历史（显式动作，会改已算过的金额） */
+  repriceByPeriod: () =>
+    send<{
+      ok: boolean
+      beforeCents: number
+      afterCents: number
+      diffCents: number
+      results: Array<{ model: string; rows: number; peakRows: number; offpeakRows: number }>
+    }>("POST", "/api/prices/reprice-period", {}),
+
   listManualPrices: () =>
     get<{ count: number; rows: Array<{ model: string; input: number; output: number; cache_read: number; cache_write: number; note: string | null; created_at: number; updated_at: number }> }>(
       "/api/prices/manual"
