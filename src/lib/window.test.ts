@@ -105,6 +105,12 @@ describe("模式校验", () => {
 
   it("标签是中文", () => {
     expect(windowModeLabel("calendar-month")).toBe("本地日历月")
+    expect(windowModeLabel("rolling-30d")).toBe("滚动 30 天")
+  })
+
+  it("遇到不认识的口径时原样返回，不崩", () => {
+    // 兜底分支：老配置里可能有已废弃的写法
+    expect(windowModeLabel("legacy-monthly" as never)).toBe("legacy-monthly")
   })
 })
 
