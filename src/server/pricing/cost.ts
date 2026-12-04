@@ -15,20 +15,70 @@ export interface TokenCounts {
   cacheWrite: number
 }
 
-/** 百万 token 单价 × token 数 → 计价币种金额；再 × 100 → 最小的分 */
-export function costCents(tokens: TokenCounts, price: PriceMatch): number | null {
-  if (!price.price) return null
+/** 计价过程中值得记下来的异常，方便以后排查「为什么这个数是这个」 */
+export type CostFlag = "cache_price_assumed" | "cache_write_assumed" | "median_price"
 
-  const p = price.price
+export interface CostResult {
+  /** 金额（分）。null = 没定价，不是 0 */
+  cents: number | null
+  /** 用的是哪一档价 */
+  kind: PriceMatch["kind"]
+  /** 命中的是价格表里哪个键 */
+  matchedKey?: string
+  /** 这一笔算得干不干净 */
+  flags: CostFlag[]
+}
+
+/**
+ * 算一笔账。
+ *
+ * 缓存价如果价格表里没写，就拿输入价顶上——因为缓存读的本质就是复用输入，
+ * 顶替出来的数字偏保守（略高），比当 0 算更安全。
+ */
+export function computeCost(
+  table: PriceTable,
+  model: string,
+  tokens: TokenCounts,
+  provider: string | null = null
+): CostResult {
+  const match = lookupPrice(table, model, provider)
+  if (!match.price) {
+    return { cents: null, kind: "none", flags: [] }
+  }
+
+  const p = match.price
+  const flags: CostFlag[] = []
+
+  // 缓存读：没写就用输入价，并打标
+  let cacheReadRate = p.cacheRead
+  if (!p.hasCacheRead && tokens.cacheRead > 0) {
+    cacheReadRate = p.input
+    flags.push("cache_price_assumed")
+  }
+
+  // 缓存写：同上
+  let cacheWriteRate = p.cacheWrite
+  if (!p.hasCacheWrite && tokens.cacheWrite > 0) {
+    cacheWriteRate = p.input
+    flags.push("cache_write_assumed")
+  }
+
+  if (match.kind === "median") flags.push("median_price")
+
   const amount =
     (tokens.input * p.input +
       tokens.output * p.output +
-      tokens.cacheRead * p.cacheRead +
-      tokens.cacheWrite * p.cacheWrite) /
+      tokens.cacheRead * cacheReadRate +
+      tokens.cacheWrite * cacheWriteRate) /
     1_000_000
 
-  // 四舍五入到分。加 1e-9 是因为浮点在 .5 边界上偶尔会往下掉。
-  return Math.round(amount * 100 + 1e-9)
+  // 四舍五入到分。加 1e-9 是因为浮点在 .5 边界上偶尔往下掉。
+  return {
+    cents: Math.round(amount * 100 + 1e-9),
+    kind: match.kind,
+    matchedKey: match.matchedKey,
+    flags,
+  }
 }
 
 export interface PricedRow extends TokenCounts {
@@ -38,18 +88,23 @@ export interface PricedRow extends TokenCounts {
   matchedKey?: string
 }
 
-export function priceRow(table: PriceTable, model: string, tokens: TokenCounts): PricedRow {
-  const match = lookupPrice(table, model)
+export function priceRow(
+  table: PriceTable,
+  model: string,
+  tokens: TokenCounts,
+  provider: string | null = null
+): PricedRow {
+  const r = computeCost(table, model, tokens, provider)
   return {
     model,
     ...tokens,
-    costCents: costCents(tokens, match),
-    matchKind: match.kind,
-    matchedKey: match.matchedKey,
+    costCents: r.cents,
+    matchKind: r.kind,
+    matchedKey: r.matchedKey,
   }
 }
 
-/** 汇总多行。有未定价的行时，总额只算已定价的部分，并单独报告漏了多少。 */
+/** 汇总多行。未定价的行不进金额，只单独报告。 */
 export function sumCosts(rows: PricedRow[]): {
   cents: number
   unpricedRows: number

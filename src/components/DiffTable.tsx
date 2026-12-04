@@ -24,6 +24,24 @@ const STATUS_LABEL: Record<ReconStatus, string> = {
 
 const col = createColumnHelper<ReconRow>()
 
+const CONFIDENCE_LABEL: Record<string, string> = {
+  exact: "精确匹配",
+  alias: "别名匹配",
+  normalized: "去后缀匹配",
+  median: "中位价估算",
+  fallback: "兜底价",
+  none: "无价格",
+}
+
+const confidenceTone = (c?: string) =>
+  c === "exact"
+    ? "text-ok"
+    : c === "alias" || c === "normalized"
+      ? "text-foreground"
+      : c === "median" || c === "fallback"
+        ? "text-warn"
+        : "text-muted-foreground"
+
 const moneyTone = (st: ReconStatus) =>
   st === "fail"
     ? "text-fail"
@@ -172,6 +190,17 @@ export function DiffTable({ rows }: { rows: ReconRow[] }) {
                       请求数 <span className="tabular-nums text-foreground">{row.original.requestCount}</span>
                       <span className="mx-2">·</span>
                       对账口径 <span className="text-foreground">{row.original.basis}</span>
+                      <span className="mx-2">·</span>
+                      价格置信度{" "}
+                      <span className={confidenceTone(row.original.confidence)}>
+                        {CONFIDENCE_LABEL[row.original.confidence ?? "none"]}
+                      </span>
+                      {(row.original.unpricedCount ?? 0) > 0 && (
+                        <>
+                          <span className="mx-2">·</span>
+                          <span className="text-warn">{row.original.unpricedCount} 条未定价</span>
+                        </>
+                      )}
                     </div>
                     <div className="flex gap-4 tabular-nums text-muted-foreground">
                       <span>输入 <span className="text-foreground">{formatInt(row.original.tokens.input)}</span></span>

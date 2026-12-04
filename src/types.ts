@@ -1,5 +1,8 @@
 /** 未定价 = 价格表里查不到；待对账 = 算出了钱但还没有厂商账单可比 */
 export type ReconStatus = "ok" | "warn" | "fail" | "unbilled" | "unpriced" | "pending_bill"
+
+/** 这个金额是按哪一档价算出来的。越靠前越可信。 */
+export type ReconConfidence = "exact" | "alias" | "normalized" | "median" | "fallback" | "none"
 export type DiffBasis = "priced" | "unpriced" | "bill_only"
 
 export interface ReconRow {
@@ -12,7 +15,11 @@ export interface ReconRow {
   diffPct: number | null
   status: ReconStatus
   basis: DiffBasis
+  /** 金额的可信度 */
+  confidence?: ReconConfidence
   requestCount: number
+  /** 这一天这个模型里有多少条没定上价 */
+  unpricedCount?: number
   /** 原始 token 用量。没接价格时，这是唯一能看见的数。 */
   tokens: { input: number; output: number; cacheRead: number; cacheWrite: number }
   reasons: string[]
@@ -36,6 +43,10 @@ export interface ReconResponse {
   /** 价格表文件路径，方便排查为什么算不出钱 */
   priceSource?: string
   priceLoadedAt?: string
+  /** 价格表版本（文件内容哈希） */
+  priceVersion?: string
+  /** 还有多少行没算过成本，>0 就该跑一次回填 */
+  pendingCostRows?: number
 }
 
 export type BudgetStatus = "ok" | "warn" | "exceeded"

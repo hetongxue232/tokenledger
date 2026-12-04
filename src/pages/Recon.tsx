@@ -65,6 +65,13 @@ export function Recon() {
 
       {err && <Alert tone="fail">接口不可用：{err}</Alert>}
 
+      {data && (data.pendingCostRows ?? 0) > 0 && (
+        <Alert tone="warn">
+          有 {data.pendingCostRows} 条记录还没有算过成本。调一次{" "}
+          <code className="text-foreground">POST /api/recon/backfill</code> 补上。
+        </Alert>
+      )}
+
       {data?.billedSource === "missing" && (
         <Alert tone="warn">
           未配置厂商账单源，差额无法计算。这不是「对上了」——是没得对。
@@ -81,6 +88,7 @@ export function Recon() {
             tone={data.totals.diffPct !== null && Math.abs(data.totals.diffPct) > 10 ? "fail" : undefined}
           />
           <Stat label="未定价 tokens" value={formatInt(data.unpricedTokens)} />
+          <Stat label="价格版本" value={data.priceVersion ?? "—"} />
         </div>
       )}
 

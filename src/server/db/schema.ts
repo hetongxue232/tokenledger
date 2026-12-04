@@ -10,6 +10,7 @@ export function openDb(path: string): Db {
   db.exec("PRAGMA journal_mode = WAL")
   db.exec("PRAGMA synchronous = NORMAL")
   db.exec(SCHEMA)
+  migrate(db)
   return db
 }
 
@@ -20,8 +21,8 @@ CREATE TABLE IF NOT EXISTS requests (
   dedupe_key    TEXT NOT NULL,
   session_id    TEXT,
   seq           INTEGER,
-  ts            INTEGER NOT NULL,          -- epoch ms
-  day           TEXT NOT NULL,             -- YYYY-MM-DD 本地日
+  ts            INTEGER NOT NULL,          -- epoch millis
+  day           TEXT NOT NULL,             -- 本地日期 YYYY-MM-DD
   provider      TEXT,
   model         TEXT NOT NULL,
   input_tokens  INTEGER NOT NULL DEFAULT 0,
@@ -34,7 +35,7 @@ CREATE TABLE IF NOT EXISTS requests (
   ingested_at   INTEGER NOT NULL,
   UNIQUE(source, dedupe_key)
 );
-CREATE INDEX IF NOT EXISTS idx_requests_day  ON requests(day);
+CREATE INDEX IF NOT EXISTS idx_requests_day   ON requests(day);
 CREATE INDEX IF NOT EXISTS idx_requests_model ON requests(model, day);
 
 CREATE TABLE IF NOT EXISTS file_cursor (
@@ -45,3 +46,34 @@ CREATE TABLE IF NOT EXISTS file_cursor (
   updated_at INTEGER NOT NULL
 );
 `
+
+/**
+ * 成本相关的列是后来才加的，用 ALTER 补上。
+ *
+ * 为什么不重新建表：用户库里已经有上万行数据，删表重建等于把账本清零。
+ * 这里逐列检查，缺哪个补哪个，补完再回填。
+ */
+function migrate(db: Db): void {
+  const cols = new Set(
+    (db.prepare("PRAGMA table_info(requests)").all() as Array<{ name: string }>).map((c) => c.name)
+  )
+
+  const additions: Array<[string, string]> = [
+    // 钱：入库时算一次，之后永不改。null 表示这个模型没定价。
+    ["cost_cents", "INTEGER"],
+    // 计价依据：算的时候用的是哪一档价（精确 / 别名 / 模糊 / 中位 / 兜底 / 无）
+    ["cost_source", "TEXT"],
+    // 价格表版本，方便回答「当时是按哪版价算的」
+    ["price_version", "TEXT"],
+    // 缓存价是不是拿输入价顶替的
+    ["cost_flags", "TEXT"],
+  ]
+
+  for (const [name, type] of additions) {
+    if (!cols.has(name)) {
+      db.exec(`ALTER TABLE requests ADD COLUMN ${name} ${type}`)
+    }
+  }
+
+  db.exec("CREATE INDEX IF NOT EXISTS idx_requests_cost_source ON requests(cost_source)")
+}

@@ -27,7 +27,7 @@ app.get("/api/health", (c) => {
 
 app.post("/api/ingest", async (c) => {
   const force = c.req.query("force") === "1"
-  const res = await ingestDsh(db, config.dshRoots, { force })
+  const res = await ingestDsh(db, config.dshRoots, { force, table: loadPriceTable() })
   return c.json(res)
 })
 
@@ -39,15 +39,15 @@ app.notFound((c) => c.json({ error: "not_found", path: c.req.path }, 404))
 serve({ fetch: app.fetch, port: config.port, hostname: config.host }, async (info) => {
   console.log("tokenledger api -> http://" + info.address + ":" + info.port)
   console.log("dsh roots: " + (config.dshRoots.join(", ") || "(none)"))
-  const res = await ingestDsh(db, config.dshRoots)
+  const pt = loadPriceTable()
+  const res = await ingestDsh(db, config.dshRoots, { table: pt })
   console.log(
     "ingest: files=" + res.files + " parsed=" + res.parsed +
       " inserted=" + res.inserted + " skipped=" + res.skipped +
       (res.errors.length ? " errors=" + res.errors.length : "")
   )
 
-  const pt = loadPriceTable()
-  console.log("prices: " + pt.models.size + " 个模型 <- " + pt.source)
+  console.log("prices: " + pt.models.size + " 个模型, 版本 " + pt.version + " <- " + pt.source)
   const bc = loadBudgetConfig()
   console.log("budget: 上限 " + (bc.globalLimitCents / 100).toFixed(2) + " " +
     (bc.globalLimitCents > 0 ? "(已配置)" : "(未设上限)") + " <- " + bc.source)

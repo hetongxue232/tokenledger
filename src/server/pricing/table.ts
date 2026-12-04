@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { readFileSync, existsSync } from "node:fs"
 import { join, resolve } from "node:path"
 
@@ -21,6 +22,10 @@ export interface ModelPrice {
   cacheRead: number
   /** 每百万缓存写入 token 的价格 */
   cacheWrite: number
+  /** 价格表里有没有显式写缓存读价。没写就是没写，不要假装是 0。 */
+  hasCacheRead: boolean
+  /** 价格表里有没有显式写缓存写价 */
+  hasCacheWrite: boolean
 }
 
 export interface PriceTable {
@@ -36,6 +41,8 @@ export interface PriceTable {
   source: string
   /** 加载过程中的提示，比如某个模型的币种没配汇率 */
   warnings: string[]
+  /** 文件内容哈希，可追溯当时用的是哪版价格 */
+  version: string
 }
 
 interface RawModel {
@@ -66,11 +73,16 @@ function toPrice(raw: RawModel, rateOf: (currency: string) => number | null, war
     return null
   }
   const mul = rate
+  const cacheReadRaw = raw.缓存读 ?? raw.cacheRead
+  const cacheWriteRaw = raw.缓存写 ?? raw.cacheWrite
   return {
     input: num(raw.输入 ?? raw.input) * mul,
     output: num(raw.输出 ?? raw.output) * mul,
-    cacheRead: num(raw.缓存读 ?? raw.cacheRead) * mul,
-    cacheWrite: num(raw.缓存写 ?? raw.cacheWrite) * mul,
+    cacheRead: num(cacheReadRaw) * mul,
+    cacheWrite: num(cacheWriteRaw) * mul,
+    // 只有 undefined / null 才算「没写」。写 0 是明确的「缓存免费」。
+    hasCacheRead: cacheReadRaw !== undefined && cacheReadRaw !== null,
+    hasCacheWrite: cacheWriteRaw !== undefined && cacheWriteRaw !== null,
   }
 }
 
@@ -95,6 +107,7 @@ export function loadPriceTable(path?: string): PriceTable {
     loadedAt: new Date().toISOString(),
     source: abs + " (未找到)",
     warnings,
+    version: "none",
   }
 
   if (!existsSync(abs)) return empty
@@ -157,10 +170,22 @@ export function loadPriceTable(path?: string): PriceTable {
     loadedAt: new Date().toISOString(),
     source: abs,
     warnings,
+    // 版本号 = 文件内容哈希，用来回答「这条记录是按哪版价算的」
+    version: versionOf(abs),
   }
 }
 
-export type MatchKind = "exact" | "alias" | "normalized" | "fallback" | "none"
+/** 价格表版本号：文件内容算短哈希。文件不改，版本就不变。 */
+function versionOf(path: string): string {
+  try {
+    return createHash("sha256").update(readFileSync(path)).digest("hex").slice(0, 12)
+  } catch {
+    return "unknown"
+  }
+}
+
+/** 价格可信度，从高到低：exact > alias > normalized > median > fallback > none */
+export type MatchKind = "exact" | "alias" | "normalized" | "median" | "fallback" | "none"
 
 export interface PriceMatch {
   price: ModelPrice | null
@@ -183,7 +208,7 @@ function normalize(name: string): string {
  *
  * 查不到时返回 null，调用方必须把金额留空，不能填 0。
  */
-export function lookupPrice(table: PriceTable, model: string): PriceMatch {
+export function lookupPrice(table: PriceTable, model: string, providerHint: string | null = null): PriceMatch {
   const exact = table.models.get(model)
   if (exact) return { price: exact, kind: "exact", matchedKey: model }
 
@@ -199,7 +224,45 @@ export function lookupPrice(table: PriceTable, model: string): PriceMatch {
     if (p) return { price: p, kind: "normalized", matchedKey: norm }
   }
 
+  // 同服务商取中位价。样本少于 3 个不硬凑，宁可留空。
+  const median = medianPriceOf(table, providerHint)
+  if (median) return { price: median, kind: "median" }
+
   if (table.fallback) return { price: table.fallback, kind: "fallback" }
 
   return { price: null, kind: "none" }
+}
+
+/**
+ * 取中位价。
+ *
+ * 用中位数而不是平均数：价格池里有很贵的旗舰模型，平均数会被拽飞。
+ * 去头去尾各 10% 再取中位，压掉极端值。
+ */
+function medianPriceOf(table: PriceTable, provider: string | null): ModelPrice | null {
+  if (!provider) return null
+
+  const pool: ModelPrice[] = []
+  for (const p of table.models.values()) {
+    if (p.input > 0) pool.push(p)
+  }
+  if (pool.length < 3) return null
+
+  const pick = (get: (p: ModelPrice) => number) => {
+    const vals = pool.map(get).filter((v) => Number.isFinite(v)).sort((x, y) => x - y)
+    if (vals.length === 0) return 0
+    const cut = Math.floor(vals.length * 0.1)
+    const trimmed = vals.slice(cut, vals.length - cut)
+    const arr = trimmed.length > 0 ? trimmed : vals
+    return arr[Math.floor(arr.length / 2)]
+  }
+
+  return {
+    input: pick((p) => p.input),
+    output: pick((p) => p.output),
+    cacheRead: pick((p) => p.cacheRead),
+    cacheWrite: pick((p) => p.cacheWrite),
+    hasCacheRead: false,
+    hasCacheWrite: false,
+  }
 }

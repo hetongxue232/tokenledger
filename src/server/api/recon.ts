@@ -1,8 +1,8 @@
 import { Hono } from "hono"
-import type { ReconResponse, ReconRow, ReconStatus } from "@/types"
+import type { ReconResponse, ReconRow, ReconStatus, ReconConfidence } from "@/types"
 import type { Db } from "../db/schema"
 import { loadPriceTable, type PriceTable } from "../pricing/table"
-import { priceRow, sumCosts } from "../pricing/cost"
+import { backfillCosts, countPending } from "../pricing/backfill"
 
 function statusOf(diffPct: number | null): ReconStatus {
   if (diffPct === null) return "unbilled"
@@ -21,12 +21,14 @@ interface AggRow {
   cache_read: number
   cache_write: number
   n: number
+  cost: number
+  unpriced_n: number
+  sources: string | null
 }
 
 export function reconRoutes(db: Db) {
   const r = new Hono()
 
-  // 价格表在启动时读一次；换文件要重启，避免每条请求都读盘
   let table: PriceTable = loadPriceTable()
 
   r.get("/", (c) => {
@@ -39,12 +41,16 @@ export function reconRoutes(db: Db) {
     }
     if (from > to) return c.json({ error: "from_after_to", from, to }, 400)
 
+    // 直接读入库时定好的成本，不再现算。价格改了历史也不会变。
     const agg = db
       .prepare(
         `SELECT day, model, provider,
            SUM(input_tokens) AS input, SUM(output_tokens) AS output,
            SUM(cache_read) AS cache_read, SUM(cache_write) AS cache_write,
-           COUNT(*) AS n
+           COUNT(*) AS n,
+           COALESCE(SUM(cost_cents), 0) AS cost,
+           SUM(CASE WHEN cost_cents IS NULL THEN 1 ELSE 0 END) AS unpriced_n,
+           GROUP_CONCAT(DISTINCT cost_source) AS sources
          FROM requests
          WHERE day >= ? AND day <= ?
          GROUP BY day, model, provider
@@ -54,63 +60,55 @@ export function reconRoutes(db: Db) {
 
     const filtered = vendor === "all" ? agg : agg.filter((a) => (a.provider ?? "").includes(vendor))
 
-    const priced = filtered.map((a) => {
-      const tokens = {
-        input: a.input,
-        output: a.output,
-        cacheRead: a.cache_read,
-        cacheWrite: a.cache_write,
+    const rows: ReconRow[] = filtered.map((a) => {
+      const priced = a.unpriced_n === 0
+      return {
+        date: a.day,
+        model: a.model,
+        vendor: a.provider ?? "unknown",
+        localCents: a.cost > 0 ? a.cost : null,
+        billedCents: null,
+        diffCents: null,
+        diffPct: null,
+        status: priced ? "pending_bill" : "unpriced",
+        basis: "priced",
+        confidence: confidenceOf(a.sources),
+        requestCount: a.n,
+        unpricedCount: a.unpriced_n,
+        tokens: {
+          input: a.input,
+          output: a.output,
+          cacheRead: a.cache_read,
+          cacheWrite: a.cache_write,
+        },
+        reasons: priced
+          ? ["按入库时的价格表算；尚未接入厂商账单"]
+          : [a.unpriced_n + " 条记录在价格表里查不到，金额未计入"],
       }
-      return { agg: a, ...priceRow(table, a.model, tokens) }
     })
 
-    // 商家账单还没接，所以「厂商账单」一律为空。差额也只能是空的。
-    const rows: ReconRow[] = priced.map((p) => ({
-      date: p.agg.day,
-      model: p.agg.model,
-      vendor: p.agg.provider ?? "unknown",
-      localCents: p.costCents,
-      billedCents: null,
-      diffCents: null,
-      diffPct: null,
-      status: p.costCents === null ? "unpriced" : "pending_bill",
-      basis: "priced",
-      requestCount: p.agg.n,
-      tokens: {
-        input: p.agg.input,
-        output: p.agg.output,
-        cacheRead: p.agg.cache_read,
-        cacheWrite: p.agg.cache_write,
-      },
-      reasons: [
-        p.costCents === null
-          ? "价格表里查不到这个模型（" + p.matchKind + "），金额留空"
-          : "按本地价格表估算；尚未接入厂商账单，无法对账",
-      ],
-    }))
-
-    const totals = sumCosts(priced)
+    const pricedRows = filtered.filter((a) => a.unpriced_n === 0)
+    const totalCents = pricedRows.reduce((s, a) => s + a.cost, 0)
+    const unpricedCount = filtered.reduce((s, a) => s + a.unpriced_n, 0)
+    const unpricedTokens = filtered
+      .filter((a) => a.unpriced_n > 0)
+      .reduce((s, a) => s + a.input + a.output + a.cache_read + a.cache_write, 0)
 
     return c.json({
       from,
       to,
       rows,
-      totals: {
-        localCents: totals.cents,
-        billedCents: 0,
-        diffCents: 0,
-        diffPct: null,
-      },
-      unpricedCount: totals.unpricedRows,
-      unpricedTokens: totals.unpricedTokens,
+      totals: { localCents: totalCents, billedCents: 0, diffCents: 0, diffPct: null },
+      unpricedCount,
+      unpricedTokens,
       billedSource: "missing",
       currency: table.currency,
       priceSource: table.source,
-      priceLoadedAt: table.loadedAt,
-    })
+      priceVersion: table.version,
+      pendingCostRows: countPending(db),
+    } satisfies ReconResponse)
   })
 
-  /** 手动重载价格表，改完 JSON 不用重启也能生效 */
   r.post("/reload-prices", (c) => {
     table = loadPriceTable()
     return c.json({
@@ -119,6 +117,7 @@ export function reconRoutes(db: Db) {
       aliases: table.aliases.size,
       hasFallback: table.fallback !== null,
       currency: table.currency,
+      version: table.version,
       rates: Object.fromEntries(table.rates),
       warnings: table.warnings,
       source: table.source,
@@ -126,5 +125,23 @@ export function reconRoutes(db: Db) {
     })
   })
 
+  /** 给还没有成本的老记录补算。分批跑，可重复调用。 */
+  r.post("/backfill", (c) => {
+    const res = backfillCosts(db, table)
+    return c.json({ ok: true, ...res, version: table.version })
+  })
+
   return r
+}
+
+/** 把多个 cost_source 归并成一个置信度展示 */
+function confidenceOf(sources: string | null): ReconConfidence {
+  if (!sources) return "none"
+  const set = new Set(sources.split(","))
+  if (set.has("exact")) return "exact"
+  if (set.has("alias")) return "alias"
+  if (set.has("normalized")) return "normalized"
+  if (set.has("median")) return "median"
+  if (set.has("fallback")) return "fallback"
+  return "none"
 }

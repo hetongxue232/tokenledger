@@ -1,6 +1,8 @@
 import { stat } from "node:fs/promises"
 import { parseDshFile, discoverSessionFiles, type DshUsage } from "./dsh"
 import type { Db } from "../db/schema"
+import type { PriceTable } from "../pricing/table"
+import { computeCost } from "../pricing/cost"
 
 export interface IngestResult {
   files: number
@@ -26,10 +28,21 @@ export function localDay(ts: number): string {
 const INSERT = `INSERT OR IGNORE INTO requests
   (source, dedupe_key, session_id, seq, ts, day, provider, model,
    input_tokens, output_tokens, cache_read, cache_write, total_tokens,
-   project_path, ts_source, ingested_at)
-  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+   project_path, ts_source, ingested_at,
+   cost_cents, cost_source, price_version, cost_flags)
+  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 
-export function ingestRows(db: Db, rows: DshUsage[]): { inserted: number; skipped: number } {
+/**
+ * 写库，顺便把成本算好一起存。
+ *
+ * 成本在入库这一刻定值，之后价格表怎么改都不动它——
+ * 这样历史账本才是稳的，才谈得上对账。
+ */
+export function ingestRows(
+  db: Db,
+  rows: DshUsage[],
+  table: PriceTable | null = null
+): { inserted: number; skipped: number } {
   const stmt = db.prepare(INSERT)
   const now = Date.now()
   let inserted = 0
@@ -38,6 +51,20 @@ export function ingestRows(db: Db, rows: DshUsage[]): { inserted: number; skippe
   db.exec("BEGIN")
   try {
     for (const r of rows) {
+      const cost = table
+        ? computeCost(
+            table,
+            r.model,
+            {
+              input: r.inputTokens,
+              output: r.outputTokens,
+              cacheRead: r.cacheReadTokens,
+              cacheWrite: r.cacheWriteTokens,
+            },
+            r.provider
+          )
+        : null
+
       const res = stmt.run(
         "dsh",
         r.dedupeKey,
@@ -54,7 +81,11 @@ export function ingestRows(db: Db, rows: DshUsage[]): { inserted: number; skippe
         r.totalTokens,
         r.projectPath,
         r.timestampSource,
-        now
+        now,
+        cost?.cents ?? null,
+        cost?.kind ?? null,
+        table?.version ?? null,
+        cost && cost.flags.length ? cost.flags.join(",") : null
       )
       if (Number(res.changes) > 0) inserted++
       else skipped++
@@ -74,7 +105,11 @@ export function ingestRows(db: Db, rows: DshUsage[]): { inserted: number; skippe
  * 没变就直接跳过；变了就整个重新解析一遍。重复解析不会产生重复记录，
  * 因为入库时按「来源 + 会话 ID + 序号」去重。
  */
-export async function ingestDsh(db: Db, roots: string[], opts: { force?: boolean } = {}): Promise<IngestResult> {
+export async function ingestDsh(
+  db: Db,
+  roots: string[],
+  opts: { force?: boolean; table?: PriceTable | null } = {}
+): Promise<IngestResult> {
   const result: IngestResult = { files: 0, parsed: 0, inserted: 0, skipped: 0, errors: [] }
   const cursor = db.prepare("SELECT mtime, size FROM file_cursor WHERE path = ?")
   const upsert = db.prepare(
@@ -103,7 +138,7 @@ export async function ingestDsh(db: Db, roots: string[], opts: { force?: boolean
 
         const rows = await parseDshFile(file)
         result.parsed += rows.length
-        const { inserted, skipped } = ingestRows(db, rows)
+        const { inserted, skipped } = ingestRows(db, rows, opts.table ?? null)
         result.inserted += inserted
         result.skipped += skipped
         upsert.run(file, Math.floor(st.mtimeMs), st.size, rows.length, Date.now())

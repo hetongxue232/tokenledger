@@ -2,7 +2,6 @@ import { Hono } from "hono"
 import type { BudgetResponse, BudgetAlert, BudgetScope } from "@/types"
 import type { Db } from "../db/schema"
 import { loadPriceTable, type PriceTable } from "../pricing/table"
-import { priceRow } from "../pricing/cost"
 import { loadBudgetConfig, type BudgetConfig } from "../budget/config"
 
 function localDate(d: Date): string {
@@ -37,6 +36,8 @@ interface UsageRow {
   cache_read: number
   cache_write: number
   n: number
+  cost: number
+  unpriced_n: number
 }
 
 export function budgetRoutes(db: Db) {
@@ -60,7 +61,9 @@ export function budgetRoutes(db: Db) {
         `SELECT model, provider,
            SUM(input_tokens) AS input, SUM(output_tokens) AS output,
            SUM(cache_read) AS cache_read, SUM(cache_write) AS cache_write,
-           COUNT(*) AS n
+           COUNT(*) AS n,
+           COALESCE(SUM(cost_cents), 0) AS cost,
+           SUM(CASE WHEN cost_cents IS NULL THEN 1 ELSE 0 END) AS unpriced_n
          FROM requests
          WHERE day >= ? AND day < ?
          GROUP BY model, provider`
@@ -74,20 +77,13 @@ export function budgetRoutes(db: Db) {
     const byModel = new Map<string, number>()
 
     for (const u of usage) {
-      const p = priceRow(priceTable, u.model, {
-        input: u.input,
-        output: u.output,
-        cacheRead: u.cache_read,
-        cacheWrite: u.cache_write,
-      })
-      if (p.costCents === null) {
-        unpricedCount += u.n
-        continue
-      }
-      totalMetered += p.costCents
+      // 成本入库时已定值，这里只汇总
+      if (u.unpriced_n > 0) unpricedCount += u.unpriced_n
+      if (u.cost <= 0) continue
+      totalMetered += u.cost
       const v = u.provider ?? "unknown"
-      byVendor.set(v, (byVendor.get(v) ?? 0) + p.costCents)
-      byModel.set(u.model, (byModel.get(u.model) ?? 0) + p.costCents)
+      byVendor.set(v, (byVendor.get(v) ?? 0) + u.cost)
+      byModel.set(u.model, (byModel.get(u.model) ?? 0) + u.cost)
     }
 
     // 订阅摊销：月费按已过天数比例计入
@@ -150,30 +146,19 @@ export function budgetRoutes(db: Db) {
     if (budgetCfg.byProject.size > 0) {
       const projRows = db
         .prepare(
-          `SELECT project_path, model, SUM(input_tokens) input, SUM(output_tokens) output,
-             SUM(cache_read) cache_read, SUM(cache_write) cache_write
-           FROM requests WHERE day >= ? AND day < ? GROUP BY project_path, model`
+          `SELECT project_path, COALESCE(SUM(cost_cents), 0) AS cost
+           FROM requests WHERE day >= ? AND day < ?
+           GROUP BY project_path`
         )
         .all(periodStart, periodEnd) as unknown as Array<{
         project_path: string | null
-        model: string
-        input: number
-        output: number
-        cache_read: number
-        cache_write: number
+        cost: number
       }>
 
       const projCost = new Map<string, number>()
       for (const row of projRows) {
         const key = row.project_path ?? "未知项目"
-        const p = priceRow(priceTable, row.model, {
-          input: row.input,
-          output: row.output,
-          cacheRead: row.cache_read,
-          cacheWrite: row.cache_write,
-        })
-        if (p.costCents === null) continue
-        projCost.set(key, (projCost.get(key) ?? 0) + p.costCents)
+        if (row.cost > 0) projCost.set(key, row.cost)
       }
 
       for (const [proj, pLimit] of budgetCfg.byProject) {
