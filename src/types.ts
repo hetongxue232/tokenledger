@@ -153,3 +153,25 @@ export interface StatsModelResponse {
   groupConfigSource?: string
   rows: StatsModelRow[]
 }
+/** 未定价模型清单的一行 */
+export interface StatsUnpricedRow {
+  model: string
+  providers: string | null
+  requests: number
+  input_tokens: number
+  output_tokens: number
+  cache_read: number
+  cache_write: number
+  first_day: string
+  last_day: string
+}
+
+export interface StatsUnpricedResponse {
+  from: string
+  to: string
+  currency: string
+  priceVersion: string
+  hint: string
+  totals: { models: number; requests: number; tokens: number }
+  rows: StatsUnpricedRow[]
+}

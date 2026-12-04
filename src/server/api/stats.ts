@@ -181,5 +181,69 @@ export function statsRoutes(db: Db) {
     })
   })
 
+  /**
+   * GET /api/stats/unpriced?from=YYYY-MM-DD&to=YYYY-MM-DD
+   *
+   * 未定价模型清单：价格表里查不到、金额留空的模型。
+   *
+   * 这些行不计入任何金额汇总，所以要单独列出来让人知道「钱漏在哪里」。
+   * 按 provider + model 分组，方便看清楚是哪个网关的哪个模型没配价。
+   */
+  r.get("/unpriced", (c) => {
+    const range = parseRange(c)
+    if ("err" in range) return c.json({ error: range.err, from: range.from, to: range.to }, 400)
+
+    interface UnpricedRow {
+      model: string
+      providers: string | null
+      requests: number
+      input_tokens: number
+      output_tokens: number
+      cache_read: number
+      cache_write: number
+      first_day: string
+      last_day: string
+    }
+
+    const rows = db
+      .prepare(
+        `SELECT model,
+           GROUP_CONCAT(DISTINCT provider) AS providers,
+           COUNT(*) AS requests,
+           SUM(input_tokens)  AS input_tokens,
+           SUM(output_tokens) AS output_tokens,
+           SUM(cache_read)    AS cache_read,
+           SUM(cache_write)   AS cache_write,
+           MIN(day) AS first_day,
+           MAX(day) AS last_day
+         FROM requests
+         WHERE day >= ? AND day <= ? AND cost_cents IS NULL
+         GROUP BY model
+         ORDER BY requests DESC`
+      )
+      .all(range.from, range.to) as unknown as UnpricedRow[]
+
+    const totalRequests = rows.reduce((s, x) => s + x.requests, 0)
+    const totalTokens = rows.reduce(
+      (s, x) => s + x.input_tokens + x.output_tokens + x.cache_read + x.cache_write,
+      0
+    )
+
+    return c.json({
+      from: range.from,
+      to: range.to,
+      currency: table.currency,
+      priceVersion: table.version,
+      /** 清单里的模型建议怎么补：改 config/prices.json 加一条即可 */
+      hint: "把模型名加进 config/prices.json 的「模型」里，重启后端或调 POST /api/recon/reload-prices 就能补算",
+      totals: {
+        models: rows.length,
+        requests: totalRequests,
+        tokens: totalTokens,
+      },
+      rows,
+    })
+  })
+
   return r
 }

@@ -1,4 +1,10 @@
-import type { ReconResponse, BudgetResponse, StatsDailyResponse, StatsModelResponse } from "@/types"
+import type {
+  ReconResponse,
+  BudgetResponse,
+  StatsDailyResponse,
+  StatsModelResponse,
+  StatsUnpricedResponse,
+} from "@/types"
 
 // 页面拿数据的唯一入口。全部走 HTTP，不直接读数据库——
 // 这样以后换成别的存储、或者套个桌面外壳，页面都不用改。
@@ -18,4 +24,6 @@ export const api = {
     get<StatsDailyResponse>(`/api/stats/daily?from=${from}&to=${to}`),
   statsByModel: (from: string, to: string) =>
     get<StatsModelResponse>(`/api/stats/by-model?from=${from}&to=${to}`),
+  statsUnpriced: (from: string, to: string) =>
+    get<StatsUnpricedResponse>(`/api/stats/unpriced?from=${from}&to=${to}`),
 }

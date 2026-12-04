@@ -6,6 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs } from "@/components/ui/tabs"
 import { MiniBar, PlainTh, SortableTh } from "@/components/ui/sortable-th"
 import { ShareStack, type StackSegment } from "@/components/ShareStack"
+import { UnpricedPanel } from "@/components/UnpricedPanel"
 import { formatCents, formatInt, setCurrency } from "@/lib/format"
 import {
   cacheRatio,
@@ -19,7 +20,7 @@ import {
   type ModelRow,
   type SortDir,
 } from "@/lib/stats"
-import type { StatsDailyResponse, StatsModelResponse } from "@/types"
+import type { StatsDailyResponse, StatsModelResponse, StatsUnpricedResponse } from "@/types"
 
 const RANGES = [
   { label: "近 7 天", days: 7 },
@@ -38,6 +39,7 @@ export function Stats() {
   const [dim, setDim] = useState<Dim>("day")
   const [daily, setDaily] = useState<StatsDailyResponse | null>(null)
   const [models, setModels] = useState<StatsModelResponse | null>(null)
+  const [unpriced, setUnpriced] = useState<StatsUnpricedResponse | null>(null)
   const [err, setErr] = useState<string | null>(null)
 
   /**
@@ -56,11 +58,12 @@ export function Stats() {
     const to = isoDate(new Date())
     const from = isoDate(new Date(Date.now() - days * 864e5))
     setErr(null)
-    Promise.all([api.statsDaily(from, to), api.statsByModel(from, to)])
-      .then(([d, m]) => {
+    Promise.all([api.statsDaily(from, to), api.statsByModel(from, to), api.statsUnpriced(from, to)])
+      .then(([d, m, u]) => {
         setCurrency(d.currency)
         setDaily(d)
         setModels(m)
+        setUnpriced(u)
       })
       .catch((e) => setErr(String(e.message ?? e)))
   }, [days])
@@ -119,6 +122,8 @@ export function Stats() {
       ) : (
         <ModelPane groups={groups} data={models} collapsed={collapsed} onToggleGroup={toggleGroup} />
       )}
+
+      <UnpricedPanel data={unpriced} />
     </div>
   )
 }
