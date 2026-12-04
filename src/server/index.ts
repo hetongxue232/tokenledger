@@ -6,6 +6,7 @@ import { openDb } from "./db/schema"
 import { ingestDsh } from "./ingest/run"
 import { reconRoutes } from "./api/recon"
 import { budgetRoutes } from "./api/budget"
+import { statsRoutes } from "./api/stats"
 import { loadPriceTable } from "./pricing/table"
 import { loadBudgetConfig } from "./budget/config"
 
@@ -33,6 +34,7 @@ app.post("/api/ingest", async (c) => {
 
 app.route("/api/recon", reconRoutes(db))
 app.route("/api/budget", budgetRoutes(db))
+app.route("/api/stats", statsRoutes(db))
 
 app.notFound((c) => c.json({ error: "not_found", path: c.req.path }, 404))
 
