@@ -26,6 +26,7 @@ config.json
 config.local.*
 config/prices.json
 config/budget.json
+config/groups.json
 
 # logs
 *.log

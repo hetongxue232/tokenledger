@@ -103,6 +103,17 @@ export interface StatsDailyRow {
 }
 
 /** 按模型聚合的一行 */
+export type StatsGroupId = "official" | "external"
+
+export interface StatsGroupSummary {
+  id: StatsGroupId
+  label: string
+  models: number
+  requests: number
+  costCents: number
+  unpricedRequests: number
+}
+
 export interface StatsModelRow {
   model: string
   providers: string | null
@@ -115,6 +126,9 @@ export interface StatsModelRow {
   cache_write: number
   first_day: string
   last_day: string
+  /** 来源分组：官方模型 / 外部接入 */
+  group?: StatsGroupId
+  groupLabel?: string
 }
 
 export interface StatsDailyResponse {
@@ -134,5 +148,8 @@ export interface StatsModelResponse {
   priceVersion: string
   basis: string
   totals: { models: number; requests: number; costCents: number; unpricedRequests: number }
+  /** 官方 / 外部接入的分组小计 */
+  groups?: StatsGroupSummary[]
+  groupConfigSource?: string
   rows: StatsModelRow[]
 }

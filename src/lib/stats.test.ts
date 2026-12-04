@@ -3,6 +3,7 @@ import {
   cacheRatio,
   decorateDaily,
   decorateModel,
+  groupModels,
   isCumulativeComplete,
   sortRows,
   topShare,
@@ -21,6 +22,13 @@ const dailyRow = (day: string, cents: number): StatsDailyRow => ({
   output_tokens: 5,
   cache_read: 100,
   cache_write: 0,
+})
+
+const labelOf = (id: "official" | "external") => (id === "official" ? "官方模型" : "外部接入")
+
+const groupedRow = (model: string, cents: number, group: "official" | "external"): StatsModelRow => ({
+  ...modelRow(model, cents),
+  group,
 })
 
 const modelRow = (model: string, cents: number): StatsModelRow => ({
@@ -160,3 +168,66 @@ describe("辅助计算", () => {
     expect(cacheRatio({ cache_read: 0, tokens: 0 })).toBe(0)
   })
 })
+/* ------------------------------------------------------------------ */
+/* 来源分组                                                            */
+/* ------------------------------------------------------------------ */
+
+describe("groupModels", () => {
+  const rows = [
+    groupedRow("official-a", 600, "official"),
+    groupedRow("official-b", 400, "official"),
+    groupedRow("ext-a", 200, "external"),
+    groupedRow("ext-b", 300, "external"),
+  ]
+
+  it("官方在前、外部在后，顺序固定", () => {
+    expect(groupModels(rows, labelOf).map((g) => g.id)).toEqual(["official", "external"])
+  })
+
+  it("组内占比按组内合计算，不是按全局合计", () => {
+    const [official, external] = groupModels(rows, labelOf)
+    expect(official.rows.map((r) => r.share)).toEqual([60, 40])
+    expect(external.rows.map((r) => r.share)).toEqual([40, 60])
+  })
+
+  it("组内累计各自收敛到 100%，互不干扰", () => {
+    const [official, external] = groupModels(rows, labelOf)
+    expect(official.rows.at(-1)!.cum).toBeCloseTo(100, 6)
+    expect(external.rows.at(-1)!.cum).toBeCloseTo(100, 6)
+  })
+
+  it("组金额合计只算本组", () => {
+    const [official, external] = groupModels(rows, labelOf)
+    expect(official.costCents).toBe(1000)
+    expect(external.costCents).toBe(500)
+  })
+
+  it("某一组为空时仍返回该组，rows 为空", () => {
+    const out = groupModels([groupedRow("a", 100, "official")], labelOf)
+    expect(out).toHaveLength(2)
+    expect(out[1].id).toBe("external")
+    expect(out[1].rows).toEqual([])
+    expect(out[1].costCents).toBe(0)
+  })
+
+  it("没标 group 的行默认归官方", () => {
+    const [official] = groupModels([{ ...modelRow("x", 100), group: undefined }], labelOf)
+    expect(official.rows).toHaveLength(1)
+    expect(official.rows[0].share).toBe(100)
+  })
+
+  it("组内全免费时占比是 0，不除零", () => {
+    const [, external] = groupModels([groupedRow("f1", 0, "external")], labelOf)
+    expect(external.rows.every((r) => r.share === 0)).toBe(true)
+    expect(external.costCents).toBe(0)
+  })
+
+  it("组内排序后重算累计，仍收敛到 100%", () => {
+    const [official] = groupModels(rows, labelOf)
+    const asc = sortRows(official.rows, "cost_cents", "asc")
+    const recomputed = withCumulative(asc as Array<{ share: number }>)
+    expect((asc as ModelRow[])[0].model).toBe("official-b")
+    expect(recomputed[0].cum).toBeCloseTo(40, 6)
+    expect(recomputed.at(-1)!.cum).toBeCloseTo(100, 6)
+  })
+});

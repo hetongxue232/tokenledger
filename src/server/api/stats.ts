@@ -1,6 +1,14 @@
 import { Hono } from "hono"
 import type { Db } from "../db/schema"
 import { loadPriceTable, type PriceTable } from "../pricing/table"
+import {
+  classifyProviders,
+  loadGroupConfig,
+  OFFICIAL_LABEL,
+  EXTERNAL_LABEL,
+  type GroupConfig,
+  type GroupId,
+} from "../stats/groups"
 
 /**
  * 聚合统计。
@@ -44,6 +52,7 @@ export function statsRoutes(db: Db) {
   const r = new Hono()
 
   let table: PriceTable = loadPriceTable()
+  let groups: GroupConfig = loadGroupConfig()
 
   /** 日期参数校验，和 /api/recon 一模一样 */
   const parseRange = (c: { req: { query: (k: string) => string | undefined } }) => {
@@ -131,9 +140,28 @@ export function statsRoutes(db: Db) {
       )
       .all(range.from, range.to) as unknown as ByModelRow[]
 
-    const totalCents = rows.reduce((s, x) => s + x.cost_cents, 0)
-    const totalRequests = rows.reduce((s, x) => s + x.requests, 0)
-    const totalUnpriced = rows.reduce((s, x) => s + x.unpriced, 0)
+    // 给每一行打上来源分组：官方 / 外部接入
+    const tagged = rows.map((x) => {
+      const meta = classifyProviders(x.providers, groups)
+      return { ...x, group: meta.id as GroupId, groupLabel: meta.label }
+    })
+
+    const totalCents = tagged.reduce((s, x) => s + x.cost_cents, 0)
+    const totalRequests = tagged.reduce((s, x) => s + x.requests, 0)
+    const totalUnpriced = tagged.reduce((s, x) => s + x.unpriced, 0)
+
+    // 分组小计。占比和累计占比交给前端按组各自算，这里只给金额和计数。
+    const groupSummary = (["official", "external"] as GroupId[]).map((id) => {
+      const list = tagged.filter((x) => x.group === id)
+      return {
+        id,
+        label: id === "official" ? OFFICIAL_LABEL : EXTERNAL_LABEL,
+        models: list.length,
+        requests: list.reduce((s, x) => s + x.requests, 0),
+        costCents: list.reduce((s, x) => s + x.cost_cents, 0),
+        unpricedRequests: list.reduce((s, x) => s + x.unpriced, 0),
+      }
+    })
 
     return c.json({
       from: range.from,
@@ -142,12 +170,14 @@ export function statsRoutes(db: Db) {
       priceVersion: table.version,
       basis: "stored_cost",
       totals: {
-        models: rows.length,
+        models: tagged.length,
         requests: totalRequests,
         costCents: totalCents,
         unpricedRequests: totalUnpriced,
       },
-      rows,
+      groups: groupSummary,
+      groupConfigSource: groups.source,
+      rows: tagged,
     })
   })
 

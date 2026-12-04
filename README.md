@@ -214,6 +214,22 @@ curl -X POST "http://127.0.0.1:8787/api/ingest?force=1"
 - 仓库里的 `prices.example.json` / `budget.example.json` 是模板；
   你自己那份 `prices.json` / `budget.json` 已在 `.gitignore` 里，不会被提交
 
+### `config/groups.json` — 官方模型 / 外部接入分组
+
+如果通过第三方网关接入模型，可以把它们单独归一组，避免和官方直连混在一起算占比：
+
+```json
+{
+  "外部接入": ["openrouter", "siliconflow"],
+  "官方模型": []
+}
+```
+
+按 provider 名字做「包含」匹配，不区分大小写。写 `openrouter` 能同时命中
+`openrouter`、`openrouter-pro`、`my-openrouter-gateway` 这类变体。
+
+分好组之后，占比和累计占比按组内合计算，各组收敛到自己的 100%。
+
 ### 改完怎么生效
 
 改完 JSON 重启后端就行：

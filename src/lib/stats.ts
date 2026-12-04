@@ -89,3 +89,57 @@ export function cacheRatio(row: { cache_read: number; tokens: number }): number 
   const all = row.cache_read + row.tokens
   return all > 0 ? (row.cache_read / all) * 100 : 0
 }
+/* ------------------------------------------------------------------ */
+/* 来源分组                                                            */
+/* ------------------------------------------------------------------ */
+
+export type GroupId = "official" | "external"
+
+export interface GroupedModels<M> {
+  id: GroupId
+  label: string
+  /** 这一组自己的合计金额，用来算组内占比 */
+  costCents: number
+  requests: number
+  unpriced: number
+  /** 组内行，cum 已按组内顺序算好 */
+  rows: Array<M & { tokens: number; share: number; cum: number }>
+}
+
+/**
+ * 按来源把模型拆成两组，各自算占比和累计占比。
+ *
+ * 为什么要分开算：外部接入（第三方网关）花掉的钱如果和官方混在一起，
+ * 「官方模型占 76%」这种数字就是假的。每组只跟组内总额比。
+ *
+ * 组的顺序固定：官方在前，外部在后。空组也会返回（前端决定显不显示）。
+ */
+export function groupModels<
+  M extends {
+    group?: GroupId
+    cost_cents: number
+    requests: number
+    unpriced: number
+    input_tokens: number
+    output_tokens: number
+  },
+>(rows: M[], labelOf: (id: GroupId) => string): GroupedModels<M & { tokens: number }>[] {
+  const order: GroupId[] = ["official", "external"]
+
+  return order.map((id) => {
+    const list = rows.filter((r) => (r.group ?? "official") === id)
+    const costCents = list.reduce((s, r) => s + r.cost_cents, 0)
+    const requests = list.reduce((s, r) => s + r.requests, 0)
+    const unpriced = list.reduce((s, r) => s + r.unpriced, 0)
+
+    let acc = 0
+    const withShare = list.map((r) => {
+      const share = costCents > 0 ? (r.cost_cents / costCents) * 100 : 0
+      acc += share
+      // tokens 在这里补。不补的话调用方忘了算，formatInt(undefined) 会把整页搞崩。
+      return { ...r, tokens: r.input_tokens + r.output_tokens, share, cum: acc }
+    })
+
+    return { id, label: labelOf(id), costCents, requests, unpriced, rows: withShare }
+  })
+}
