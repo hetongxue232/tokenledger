@@ -8,7 +8,9 @@
     "preview": "vite preview",
     "dev:api": "tsx watch src/server/index.ts",
     "start:api": "tsx src/server/index.ts",
-    "dev:all": "concurrently -n web,api -c cyan,magenta \"npm:dev\" \"npm:dev:api\""
+    "dev:all": "concurrently -n web,api -c cyan,magenta \"npm:dev\" \"npm:dev:api\"",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@hono/node-server": "^1.13.7",
@@ -31,6 +33,7 @@
     "tailwindcss": "^4.1.11",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
-    "vite": "^6.0.7"
+    "vite": "^6.0.7",
+    "vitest": "^5.1.2"
   }
 }

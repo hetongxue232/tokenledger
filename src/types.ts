@@ -88,3 +88,51 @@ export interface BudgetResponse {
   priceSource?: string
   budgetSource?: string
 }
+/* ---------- 统计聚合 ---------- */
+
+/** 按天聚合的一行 */
+export interface StatsDailyRow {
+  day: string
+  requests: number
+  cost_cents: number
+  unpriced: number
+  input_tokens: number
+  output_tokens: number
+  cache_read: number
+  cache_write: number
+}
+
+/** 按模型聚合的一行 */
+export interface StatsModelRow {
+  model: string
+  providers: string | null
+  requests: number
+  cost_cents: number
+  unpriced: number
+  input_tokens: number
+  output_tokens: number
+  cache_read: number
+  cache_write: number
+  first_day: string
+  last_day: string
+}
+
+export interface StatsDailyResponse {
+  from: string
+  to: string
+  currency: string
+  priceVersion: string
+  basis: string
+  totals: { days: number; requests: number; costCents: number; unpricedRequests: number }
+  rows: StatsDailyRow[]
+}
+
+export interface StatsModelResponse {
+  from: string
+  to: string
+  currency: string
+  priceVersion: string
+  basis: string
+  totals: { models: number; requests: number; costCents: number; unpricedRequests: number }
+  rows: StatsModelRow[]
+}
