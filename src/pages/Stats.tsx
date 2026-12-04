@@ -123,7 +123,7 @@ export function Stats() {
         <ModelPane groups={groups} data={models} collapsed={collapsed} onToggleGroup={toggleGroup} />
       )}
 
-      <UnpricedPanel data={unpriced} />
+      <UnpricedPanel data={unpriced} currency={daily?.currency} onRepriced={load} />
     </div>
   )
 }

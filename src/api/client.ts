@@ -16,6 +16,20 @@ async function get<T>(path: string): Promise<T> {
   return res.json() as Promise<T>
 }
 
+async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers: body === undefined
+      ? { accept: "application/json" }
+      : { accept: "application/json", "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const text = await res.text()
+  const json = text ? JSON.parse(text) : null
+  if (!res.ok) throw new Error(json?.message ?? `${res.status} ${res.statusText}`)
+  return json as T
+}
+
 export const api = {
   recon: (from: string, to: string, vendor = "all") =>
     get<ReconResponse>(`/api/recon?from=${from}&to=${to}&vendor=${vendor}`),
@@ -26,4 +40,25 @@ export const api = {
     get<StatsModelResponse>(`/api/stats/by-model?from=${from}&to=${to}`),
   statsUnpriced: (from: string, to: string) =>
     get<StatsUnpricedResponse>(`/api/stats/unpriced?from=${from}&to=${to}`),
+
+  /** 录入手工价。成功后后端立刻重算该模型的未定价记录。 */
+  saveManualPrice: (body: {
+    model: string
+    input: number
+    output: number
+    cacheRead: number
+    cacheWrite: number
+    note?: string
+  }) =>
+    send<{ ok: boolean; reprice: { model: string; filled: number; remaining: number } }>(
+      "POST",
+      "/api/prices/manual",
+      body
+    ),
+
+  deleteManualPrice: (model: string) =>
+    send<{ ok: boolean; model: string }>(
+      "DELETE",
+      `/api/prices/manual/${encodeURIComponent(model)}`
+    ),
 }

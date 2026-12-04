@@ -4,6 +4,7 @@ import type { Db } from "../db/schema"
 import type { PriceTable } from "../pricing/table"
 import { computeCost } from "../pricing/cost"
 import { buildProviderPeers } from "../pricing/peers"
+import { loadManualPrices } from "../pricing/manual"
 
 export interface IngestResult {
   files: number
@@ -51,6 +52,8 @@ export function ingestRows(
 
   // 中位价兜底要「同 provider 类比」，先把 provider→模型 的索引捞出来
   const peers = table ? buildProviderPeers(db) : null
+  // 手工录的价也要参与，否则录完对新数据不生效
+  const manual = table ? loadManualPrices(db) : null
 
   db.exec("BEGIN")
   try {
@@ -66,7 +69,8 @@ export function ingestRows(
               cacheWrite: r.cacheWriteTokens,
             },
             r.provider,
-            peers?.get(r.provider ?? "") ?? null
+            peers?.get(r.provider ?? "") ?? null,
+            manual
           )
         : null
 

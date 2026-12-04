@@ -185,7 +185,7 @@ function versionOf(path: string): string {
 }
 
 /** 价格可信度，从高到低：exact > alias > normalized > median > fallback > none */
-export type MatchKind = "exact" | "alias" | "normalized" | "median" | "fallback" | "none"
+export type MatchKind = "exact" | "alias" | "normalized" | "manual" | "median" | "fallback" | "none"
 
 export interface PriceMatch {
   price: ModelPrice | null
@@ -212,7 +212,8 @@ export function lookupPrice(
   table: PriceTable,
   model: string,
   providerHint: string | null = null,
-  peers: string[] | null = null
+  peers: string[] | null = null,
+  manual: Map<string, ModelPrice> | null = null
 ): PriceMatch {
   const exact = table.models.get(model)
   if (exact) return { price: exact, kind: "exact", matchedKey: model }
@@ -228,6 +229,10 @@ export function lookupPrice(
     const p = table.models.get(norm) ?? (table.aliases.has(norm) ? table.models.get(table.aliases.get(norm)!) : undefined)
     if (p) return { price: p, kind: "normalized", matchedKey: norm }
   }
+
+  // 手工价排在官方之后、估算之前：官方有价用官方（权威），没有才用你录的。
+  const m = manual?.get(model)
+  if (m) return { price: m, kind: "manual", matchedKey: model }
 
   // 同服务商取中位价。样本少于 3 个不硬凑，宁可留空。
   const median = medianPriceOf(table, providerHint, peers)

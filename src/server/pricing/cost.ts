@@ -1,4 +1,4 @@
-import type { PriceTable, PriceMatch } from "./table"
+import type { PriceTable, PriceMatch, ModelPrice } from "./table"
 import { lookupPrice } from "./table"
 
 /**
@@ -40,9 +40,10 @@ export function computeCost(
   model: string,
   tokens: TokenCounts,
   provider: string | null = null,
-  peers: string[] | null = null
+  peers: string[] | null = null,
+  manual: Map<string, ModelPrice> | null = null
 ): CostResult {
-  const match = lookupPrice(table, model, provider, peers)
+  const match = lookupPrice(table, model, provider, peers, manual)
   if (!match.price) {
     return { cents: null, kind: "none", flags: [] }
   }
@@ -94,9 +95,10 @@ export function priceRow(
   model: string,
   tokens: TokenCounts,
   provider: string | null = null,
-  peers: string[] | null = null
+  peers: string[] | null = null,
+  manual: Map<string, ModelPrice> | null = null
 ): PricedRow {
-  const r = computeCost(table, model, tokens, provider, peers)
+  const r = computeCost(table, model, tokens, provider, peers, manual)
   return {
     model,
     ...tokens,

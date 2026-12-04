@@ -2,6 +2,7 @@ import type { Db } from "../db/schema"
 import type { PriceTable } from "./table"
 import { computeCost } from "./cost"
 import { buildProviderPeers } from "./peers"
+import { loadManualPrices } from "./manual"
 
 /**
  * 回填：给没有成本的老记录补算。
@@ -59,6 +60,8 @@ export function backfillCosts(
 
   // 同 provider 的中位价兜底需要这份索引
   const peers = buildProviderPeers(db)
+  // 手工录的价也要参与
+  const manual = loadManualPrices(db)
 
   let filled = 0
   let unpriced = 0
@@ -84,7 +87,8 @@ export function backfillCosts(
             cacheWrite: r.cache_write,
           },
           r.provider,
-          peers.get(r.provider ?? "") ?? null
+          peers.get(r.provider ?? "") ?? null,
+          manual
         )
 
         if (cost.cents === null) {

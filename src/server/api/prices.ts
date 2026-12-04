@@ -1,0 +1,64 @@
+import { Hono } from "hono"
+import type { Db } from "../db/schema"
+import { loadPriceTable } from "../pricing/table"
+import {
+  deleteManualPrice,
+  listManualPrices,
+  upsertManualPrice,
+  validateManualPrice,
+} from "../pricing/manual"
+import { repriceAllUnpriced, repriceModel } from "../pricing/reprice"
+
+/**
+ * 手工价接口。
+ *
+ * 录完价立刻重算那个模型，用户不用等 ingest。
+ * 重算只补 cost_cents 为 null 的行，已定值的历史不动。
+ */
+export function pricesRoutes(db: Db) {
+  const r = new Hono()
+
+  r.get("/manual", (c) => {
+    const rows = listManualPrices(db)
+    return c.json({ count: rows.length, rows })
+  })
+
+  /**
+   * 录入 / 更新一个模型的手工价。
+   * 单位：每百万 token 多少计价币种（和 prices.json 一致）。
+   */
+  r.post("/manual", async (c) => {
+    const raw = await c.req.json().catch(() => null)
+    const parsed = validateManualPrice(raw)
+    if (!parsed.ok) return c.json({ error: "invalid_price", message: parsed.error }, 400)
+
+    const saved = upsertManualPrice(db, parsed.value)
+    const table = loadPriceTable()
+    const reprice = repriceModel(db, table, saved.model)
+
+    return c.json({ ok: true, price: saved, reprice })
+  })
+
+  /** 删掉手工价。已经算好的历史金额不回滚。 */
+  r.delete("/manual/:model", (c) => {
+    const model = decodeURIComponent(c.req.param("model"))
+    const removed = deleteManualPrice(db, model)
+    if (!removed) return c.json({ error: "not_found", model }, 404)
+    return c.json({ ok: true, model })
+  })
+
+  /** 全部未定价模型一起重算 */
+  r.post("/reprice", (c) => {
+    const table = loadPriceTable()
+    const results = repriceAllUnpriced(db, table)
+    return c.json({
+      ok: true,
+      models: results.length,
+      filled: results.reduce((s, x) => s + x.filled, 0),
+      remaining: results.reduce((s, x) => s + x.remaining, 0),
+      results,
+    })
+  })
+
+  return r
+}

@@ -76,4 +76,18 @@ function migrate(db: Db): void {
   }
 
   db.exec("CREATE INDEX IF NOT EXISTS idx_requests_cost_source ON requests(cost_source)")
+
+  // 手工录价。为什么放数据库不放 config/prices.json，见 pricing/manual.ts 顶部注释。
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS manual_prices (
+      model        TEXT PRIMARY KEY,
+      input        REAL NOT NULL,
+      output       REAL NOT NULL,
+      cache_read   REAL NOT NULL DEFAULT 0,
+      cache_write  REAL NOT NULL DEFAULT 0,
+      note         TEXT,
+      created_at   INTEGER NOT NULL,
+      updated_at   INTEGER NOT NULL
+    )
+  `)
 }
