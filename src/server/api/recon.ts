@@ -104,6 +104,7 @@ export function reconRoutes(db: Db) {
       unpricedCount: totals.unpricedRows,
       unpricedTokens: totals.unpricedTokens,
       billedSource: "missing",
+      currency: table.currency,
       priceSource: table.source,
       priceLoadedAt: table.loadedAt,
     })
@@ -117,6 +118,9 @@ export function reconRoutes(db: Db) {
       models: table.models.size,
       aliases: table.aliases.size,
       hasFallback: table.fallback !== null,
+      currency: table.currency,
+      rates: Object.fromEntries(table.rates),
+      warnings: table.warnings,
       source: table.source,
       loadedAt: table.loadedAt,
     })

@@ -229,6 +229,7 @@ export function budgetRoutes(db: Db) {
       scopes,
       alerts,
       unpricedCount,
+      currency: priceTable.currency,
       priceSource: priceTable.source,
       budgetSource: budgetCfg.source,
     } satisfies BudgetResponse)
@@ -240,6 +241,8 @@ export function budgetRoutes(db: Db) {
     return c.json({
       ok: true,
       priceModels: priceTable.models.size,
+      currency: priceTable.currency,
+      rates: Object.fromEntries(priceTable.rates),
       priceSource: priceTable.source,
       budgetSource: budgetCfg.source,
       globalLimitCents: budgetCfg.globalLimitCents,

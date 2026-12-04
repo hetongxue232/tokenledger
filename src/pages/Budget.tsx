@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import { api } from "@/api/client"
 import { BudgetBar } from "@/components/BudgetBar"
 import { Alert } from "@/components/ui/alert"
-import { formatCents } from "@/lib/format"
+import { formatCents, setCurrency } from "@/lib/format"
 import type { BudgetResponse, BudgetScope } from "@/types"
 
 export function Budget() {
@@ -12,7 +12,10 @@ export function Budget() {
   useEffect(() => {
     api
       .budget()
-      .then(setData)
+      .then((d) => {
+        setCurrency(d.currency)
+        setData(d)
+      })
       .catch((e) => setErr(String(e.message ?? e)))
   }, [])
 

@@ -31,6 +31,8 @@ export interface ReconResponse {
   unpricedCount: number
   unpricedTokens: number
   billedSource: "configured" | "missing"
+  /** 金额用哪种钱，例如 CNY */
+  currency?: string
   /** 价格表文件路径，方便排查为什么算不出钱 */
   priceSource?: string
   priceLoadedAt?: string
@@ -70,6 +72,8 @@ export interface BudgetResponse {
   scopes: BudgetScope[]
   alerts: BudgetAlert[]
   unpricedCount: number
+  /** 金额用哪种钱，例如 CNY */
+  currency?: string
   priceSource?: string
   budgetSource?: string
 }

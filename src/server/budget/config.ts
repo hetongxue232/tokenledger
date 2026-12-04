@@ -15,6 +15,8 @@ export interface SubscriptionPlan {
 }
 
 export interface BudgetConfig {
+  /** 预算金额的币种，例如 CNY */
+  currency: string
   warnPct: number
   globalLimitCents: number
   byVendor: Map<string, number>
@@ -36,6 +38,7 @@ export function loadBudgetConfig(path?: string): BudgetConfig {
   const abs = resolve(candidates.find((p) => existsSync(p)) ?? candidates[0])
 
   const empty: BudgetConfig = {
+    currency: "CNY",
     warnPct: 90,
     globalLimitCents: 0,
     byVendor: new Map(),
@@ -85,6 +88,7 @@ export function loadBudgetConfig(path?: string): BudgetConfig {
   const warnRaw = Number(json.预警线百分比 ?? json.warnPct ?? 90)
 
   return {
+    currency: String(json.币种 ?? json.currency ?? "CNY").toUpperCase(),
     warnPct: Number.isFinite(warnRaw) && warnRaw > 0 && warnRaw <= 100 ? warnRaw : 90,
     globalLimitCents: Number.isFinite(globalRaw) && globalRaw > 0 ? toCents(globalRaw) : 0,
     byVendor,

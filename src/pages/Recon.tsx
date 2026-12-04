@@ -3,7 +3,7 @@ import { api } from "@/api/client"
 import { DiffTable } from "@/components/DiffTable"
 import { Alert } from "@/components/ui/alert"
 import { Select } from "@/components/ui/select"
-import { formatCents, formatInt, formatPct } from "@/lib/format"
+import { formatCents, formatInt, formatPct, setCurrency } from "@/lib/format"
 import type { ReconResponse } from "@/types"
 
 const RANGES = [
@@ -28,7 +28,10 @@ export function Recon() {
     setErr(null)
     api
       .recon(isoDate(from), isoDate(to), vendor)
-      .then(setData)
+      .then((d) => {
+        setCurrency(d.currency)
+        setData(d)
+      })
       .catch((e) => setErr(String(e.message ?? e)))
   }, [days, vendor])
 

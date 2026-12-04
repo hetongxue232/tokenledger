@@ -2,20 +2,24 @@ import { readFileSync, existsSync } from "node:fs"
 import { join, resolve } from "node:path"
 
 /**
- * 价格表。放在 config/prices.json，改完重启后端就生效。
+ * 价格表。放在 config/prices.json，改完重启后端就生效，不用碰代码。
  *
- * 单位是「每百万 token 多少美元」——这是各家官网的通用写法，
- * 填的时候直接抄官网数字即可，不用换算。
+ * 支持多币种：
+ * - 顶层「计价币种」决定最终显示和入库用哪种钱
+ * - 顶层「汇率」写「1 单位某币种 = 多少计价币种」，改汇率只改这里
+ * - 每个模型可以单独写「币种」，不写就用「默认币种」
+ *
+ * 单位一律是「每百万 token 多少钱」，直接抄各家官网的数字。
  */
 
 export interface ModelPrice {
-  /** 每百万输入 token 的美元价 */
+  /** 每百万输入 token 的价格（已换算成计价币种） */
   input: number
-  /** 每百万输出 token 的美元价 */
+  /** 每百万输出 token 的价格 */
   output: number
-  /** 每百万缓存读取 token 的美元价 */
+  /** 每百万缓存读取 token 的价格 */
   cacheRead: number
-  /** 每百万缓存写入 token 的美元价 */
+  /** 每百万缓存写入 token 的价格 */
   cacheWrite: number
 }
 
@@ -24,9 +28,14 @@ export interface PriceTable {
   aliases: Map<string, string>
   /** 查不到模型时用的兜底价；null 表示宁可留空也不瞎猜 */
   fallback: ModelPrice | null
+  /** 最终显示用的币种，例如 CNY */
   currency: string
+  /** 1 单位某币种 = 多少计价币种。CNY 恒为 1。 */
+  rates: Map<string, number>
   loadedAt: string
   source: string
+  /** 加载过程中的提示，比如某个模型的币种没配汇率 */
+  warnings: string[]
 }
 
 interface RawModel {
@@ -34,10 +43,12 @@ interface RawModel {
   输出?: number
   缓存读?: number
   缓存写?: number
+  币种?: string
   input?: number
   output?: number
   cacheRead?: number
   cacheWrite?: number
+  currency?: string
 }
 
 const num = (v: unknown): number => {
@@ -45,12 +56,21 @@ const num = (v: unknown): number => {
   return Number.isFinite(n) && n >= 0 ? n : 0
 }
 
-function toPrice(raw: RawModel): ModelPrice {
+const DEFAULT_RATES: Record<string, number> = { CNY: 1, USD: 7.2 }
+
+function toPrice(raw: RawModel, rateOf: (currency: string) => number | null, warnings: string[], modelName: string): ModelPrice | null {
+  const rawCurrency = String(raw.币种 ?? raw.currency ?? "").toUpperCase() || null
+  const rate = rawCurrency ? rateOf(rawCurrency) : 1
+  if (rate === null) {
+    warnings.push("模型 " + modelName + " 的币种 " + rawCurrency + " 没有配置汇率，已跳过")
+    return null
+  }
+  const mul = rate
   return {
-    input: num(raw.输入 ?? raw.input),
-    output: num(raw.输出 ?? raw.output),
-    cacheRead: num(raw.缓存读 ?? raw.cacheRead),
-    cacheWrite: num(raw.缓存写 ?? raw.cacheWrite),
+    input: num(raw.输入 ?? raw.input) * mul,
+    output: num(raw.输出 ?? raw.output) * mul,
+    cacheRead: num(raw.缓存读 ?? raw.cacheRead) * mul,
+    cacheWrite: num(raw.缓存写 ?? raw.cacheWrite) * mul,
   }
 }
 
@@ -64,14 +84,17 @@ export function loadPriceTable(path?: string): PriceTable {
       : [join(process.cwd(), "config", "prices.json"), join(process.cwd(), "config", "prices.example.json")]
 
   const abs = resolve(candidates.find((p) => existsSync(p)) ?? candidates[0])
+  const warnings: string[] = []
 
   const empty: PriceTable = {
     models: new Map(),
     aliases: new Map(),
     fallback: null,
-    currency: "USD",
+    currency: "CNY",
+    rates: new Map(Object.entries(DEFAULT_RATES)),
     loadedAt: new Date().toISOString(),
     source: abs + " (未找到)",
+    warnings,
   }
 
   if (!existsSync(abs)) return empty
@@ -81,12 +104,35 @@ export function loadPriceTable(path?: string): PriceTable {
     json = JSON.parse(readFileSync(abs, "utf8"))
   } catch (e) {
     console.warn("[价格表] 解析失败，金额将全部留空: " + (e as Error).message)
+    warnings.push("JSON 解析失败: " + (e as Error).message)
     return empty
   }
 
+  const currency = String(json.计价币种 ?? json.currency ?? "CNY").toUpperCase()
+
+  // 汇率：1 单位某币种 = 多少计价币种。计价币种自己恒为 1。
+  const rates = new Map<string, number>(Object.entries(DEFAULT_RATES))
+  for (const [code, v] of Object.entries(json.汇率 ?? json.rates ?? {})) {
+    const n = Number(v)
+    if (Number.isFinite(n) && n > 0) rates.set(code.toUpperCase(), n)
+  }
+  rates.set(currency, 1)
+
+  const rateOf = (c: string): number | null => {
+    if (c === currency) return 1
+    const r = rates.get(c)
+    return r !== undefined && Number.isFinite(r) && r > 0 ? r : null
+  }
+
+  const defaultCurrency = String(json.默认币种 ?? json.defaultCurrency ?? "CNY").toUpperCase()
+
   const models = new Map<string, ModelPrice>()
   for (const [name, raw] of Object.entries(json.模型 ?? json.models ?? {})) {
-    if (raw && typeof raw === "object") models.set(name, toPrice(raw as RawModel))
+    if (!raw || typeof raw !== "object") continue
+    const entry = raw as RawModel
+    // 没写币种的模型，按默认币种处理
+    const p = toPrice({ ...entry, currency: entry.币种 ?? entry.currency ?? defaultCurrency }, rateOf, warnings, name)
+    if (p) models.set(name, p)
   }
 
   const aliases = new Map<string, string>()
@@ -95,15 +141,22 @@ export function loadPriceTable(path?: string): PriceTable {
   }
 
   const fallbackRaw = json.兜底价 ?? json.fallback
-  const fallback = fallbackRaw && typeof fallbackRaw === "object" ? toPrice(fallbackRaw) : null
+  const fallback =
+    fallbackRaw && typeof fallbackRaw === "object"
+      ? toPrice({ ...(fallbackRaw as RawModel), currency: (fallbackRaw as RawModel).币种 ?? (fallbackRaw as RawModel).currency ?? defaultCurrency }, rateOf, warnings, "兜底价")
+      : null
+
+  if (warnings.length) for (const w of warnings) console.warn("[价格表] " + w)
 
   return {
     models,
     aliases,
     fallback,
-    currency: String(json.货币 ?? json.currency ?? "USD"),
+    currency,
+    rates,
     loadedAt: new Date().toISOString(),
     source: abs,
+    warnings,
   }
 }
 

@@ -15,12 +15,12 @@ export interface TokenCounts {
   cacheWrite: number
 }
 
-/** 百万 token 单价 × token 数 → 美元；再 × 100 → 分 */
+/** 百万 token 单价 × token 数 → 计价币种金额；再 × 100 → 最小的分 */
 export function costCents(tokens: TokenCounts, price: PriceMatch): number | null {
   if (!price.price) return null
 
   const p = price.price
-  const dollars =
+  const amount =
     (tokens.input * p.input +
       tokens.output * p.output +
       tokens.cacheRead * p.cacheRead +
@@ -28,7 +28,7 @@ export function costCents(tokens: TokenCounts, price: PriceMatch): number | null
     1_000_000
 
   // 四舍五入到分。加 1e-9 是因为浮点在 .5 边界上偶尔会往下掉。
-  return Math.round(dollars * 100 + 1e-9)
+  return Math.round(amount * 100 + 1e-9)
 }
 
 export interface PricedRow extends TokenCounts {
